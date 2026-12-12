@@ -8,7 +8,7 @@ from pathlib import Path
 from clipforge.core.config import AppConfig
 from clipforge.core.models import Candidate, ClipMetadata, SensitiveFlag, VodMetadata, WordToken
 from clipforge.core.util import format_hms, format_twitch_t
-from clipforge.output.layout import clip_stem
+from clipforge.output.layout import clip_stem, final_clip_name, unique_output
 
 
 def build_metadata(
@@ -30,7 +30,9 @@ def build_metadata(
     judgement = candidate.judgement
     virality = judgement.virality
     deep = None
-    if meta.vod_id:
+    if meta.clip_slug and meta.url:
+        deep = meta.url
+    elif meta.vod_id:
         deep = config.twitch.deep_link_template.format(
             vod_id=meta.vod_id,
             timecode=format_twitch_t(candidate.start),
@@ -75,8 +77,13 @@ def write_clip_files(
     config: AppConfig,
     metadata: ClipMetadata,
     srt_text: str,
+    *,
+    destination: Path | None = None,
+    streamer: str = "",
+    vod_id: str = "",
+    index: int = 1,
 ) -> dict[str, Path]:
-    """Write JSON, post text, and SRT next to where the mp4 will live."""
+    """Write sidecars in the work folder. The mp4 goes in the destination when one is given."""
     preset = config.platforms[platform]
     stem = clip_stem(
         candidate.clip_id,
@@ -86,11 +93,16 @@ def write_clip_files(
         preset.suffix,
     )
     directory.mkdir(parents=True, exist_ok=True)
+    if destination is None:
+        video = directory / f"{stem}.mp4"
+    else:
+        destination.mkdir(parents=True, exist_ok=True)
+        video = unique_output(destination, final_clip_name(config, streamer, vod_id, platform, index))
     paths = {
         "json": directory / f"{stem}.json",
         "srt": directory / f"{stem}.srt",
         "post": directory / f"{stem}_post.txt",
-        "mp4": directory / f"{stem}.mp4",
+        "mp4": video,
     }
     paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
     paths["srt"].write_text(srt_text, encoding="utf-8")

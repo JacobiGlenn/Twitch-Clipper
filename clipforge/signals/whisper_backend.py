@@ -9,6 +9,13 @@ from clipforge.core.errors import TranscriptRequired
 from clipforge.core.ffmpeg import run_ffmpeg
 from clipforge.core.models import Transcript, WordToken
 
+_MODELS: dict[tuple[str, str, str], object] = {}
+
+
+def warm_whisper(config: AppConfig) -> None:
+    """Load the Whisper model so a later transcribe does not pay that cost."""
+    _model(config)
+
 
 def _compat_pyav() -> None:
     """Drop metadata_errors. faster-whisper sends it, and PyAV 19 rejects it."""
@@ -35,14 +42,8 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
             "No transcript file was provided and faster-whisper is not installed. "
             "Install the whisper extra or pass --transcript."
         ) from exc
-    device, compute = _device(config)
     _compat_pyav()
-    try:
-        model = WhisperModel(config.whisper.model, device=device, compute_type=compute)
-    except Exception:
-        if device == "cpu":
-            raise
-        model = WhisperModel(config.whisper.model, device="cpu", compute_type=config.whisper.compute_type_cpu)
+    model = _model(config)
     words: list[WordToken] = []
     ranges = spans or [(0.0, 10**9)]
     total = max(1, len(ranges))
@@ -82,6 +83,28 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
     if progress is not None:
         progress(1.0)
     return Transcript(words=words, language=config.whisper.language, source="faster-whisper")
+
+
+def _model(config: AppConfig):
+    """Return a cached faster-whisper model."""
+    from faster_whisper import WhisperModel
+
+    device, compute = _device(config)
+    key = (config.whisper.model, device, compute)
+    cached = _MODELS.get(key)
+    if cached is not None:
+        return cached
+    try:
+        model = WhisperModel(config.whisper.model, device=device, compute_type=compute)
+    except Exception:
+        if device == "cpu":
+            raise
+        device = "cpu"
+        compute = config.whisper.compute_type_cpu
+        key = (config.whisper.model, device, compute)
+        model = WhisperModel(config.whisper.model, device=device, compute_type=compute)
+    _MODELS[key] = model
+    return model
 
 
 def _device(config: AppConfig) -> tuple[str, str]:

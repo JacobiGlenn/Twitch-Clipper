@@ -258,6 +258,7 @@ class OverviewConfig(_Strict):
     grid_gap: int
     score_decimals: int
     preview_caption_words: int
+    stack_below_px: int
     platform_labels: dict[str, str]
 
 

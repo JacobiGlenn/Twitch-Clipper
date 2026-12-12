@@ -231,6 +231,32 @@ def caption_placement(config: AppConfig, clip: OverviewClip) -> TextPlacement:
     return default_caption_placement(config)
 
 
+def apply_music_to_all(
+    run_dir: Path,
+    enabled: bool,
+    music_level: float,
+    source_audio_level: float,
+) -> list[Path]:
+    """Store one background-music mix on every clip JSON in the run."""
+    written: list[Path] = []
+    for clip in load_clips(run_dir):
+        for text in clip.json_paths.values():
+            path = Path(text)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            edit = ClipEdit.model_validate(payload.get("edit") or {})
+            edit = edit.model_copy(
+                update={
+                    "background_music": enabled,
+                    "music_level": music_level,
+                    "source_audio_level": source_audio_level,
+                }
+            )
+            payload["edit"] = edit.model_dump()
+            path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            written.append(path)
+    return written
+
+
 def apply_caption_to_all(run_dir: Path, placement: TextPlacement) -> list[Path]:
     """Store one caption placement on every clip JSON in the run. Returns the JSON paths written."""
     written: list[Path] = []

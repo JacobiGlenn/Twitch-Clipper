@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -15,6 +16,7 @@ from clipforge.core.config import AppConfig, config_hash
 from clipforge.core.errors import ClipForgeError, TranscriptRequired, ValidationFailed
 from clipforge.core.events import EventBus, ProgressEvent
 from clipforge.core.ffmpeg import run_ffmpeg
+from clipforge.core.progress import ProgressTracker
 from clipforge.core.jobs import JobStore
 from clipforge.core.logging import configure_logging, log_event, logger
 from clipforge.core.models import (
@@ -77,6 +79,10 @@ class Pipeline:
         self.bus = EventBus(on_event)
         self.downloader = downloader or YtDlpDownloader()
         self._cancel = False
+        self._progress = ProgressTracker(config.progress)
+        self._job_id = ""
+        self._render_done = 0
+        self._render_total = 1
         self._vod_shift = 0.0
         self._preset_hud = 0.0
         self._hud_already = False
@@ -119,9 +125,12 @@ class Pipeline:
             sources = [request.url, *sources]
         if not sources:
             raise ClipForgeError("Add a Twitch URL or at least one video file.")
+        self._job_id = record_id
+        self._progress.reset()
         try:
-            for source in sources:
+            for index, source in enumerate(sources):
                 self._check()
+                self._progress.set_sources(index, len(sources))
                 summaries.append(self._run_source(request, source, record_id, store))
             summary = summaries[-1]
             store.update(record_id, status="done", stage="done", result=summary.model_dump())
@@ -159,7 +168,7 @@ class Pipeline:
         self._transcript_cache = None
 
         t0 = time.monotonic()
-        self._emit(job_id, "ingest", "Reading the source", 0.1)
+        self._emit(job_id, "ingest", "Reading the source", 0.0)
         meta, media_path, probe, chat, downloaded, saved = self._ingest(request, source, cfg, warnings)
         stage_times["ingest"] = time.monotonic() - t0
         login = options.streamer_login or meta.login
@@ -181,14 +190,14 @@ class Pipeline:
             job_id,
             "signals",
             "Finding fights in the sound" if probe.video is None else "Measuring audio, chat, and picture",
-            0.2,
+            0.0,
         )
         features, transcript, bundle, duration = self._signals(media_path, probe, chat, options, cfg, cache, warnings)
         stage_times["signals"] = time.monotonic() - t0
         self._emit(job_id, "signals", "Signals ready", 1.0, chat_lag=bundle.chat_lag_s)
 
         t0 = time.monotonic()
-        self._emit(job_id, "select", "Choosing moments", 0.3)
+        self._emit(job_id, "select", "Choosing moments", 0.0)
         platforms = options.platforms or list(cfg.platforms)
         min_len, max_len = length_bounds(cfg, platforms, options.min_length_s, options.max_length_s)
         kept, review = self._select(features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache)
@@ -208,14 +217,16 @@ class Pipeline:
         thumbs: dict[tuple[int, str], str] = {}
         t0 = time.monotonic()
         tasks = []
-        for candidate in kept:
+        kept_n = max(1, len(kept))
+        for index, candidate in enumerate(kept):
+            self._emit(job_id, "edit", f"Cutting clip {index + 1} of {len(kept)}", index / kept_n)
             prepared = self._prepare_candidate(candidate, transcript, features, cfg, layout, media_path, work, min_len)
             if prepared is None:
                 review.append(candidate.model_copy(update={"review_only": True, "reject_reason": "sensitive_drop"}))
                 continue
             tasks.append(prepared)
         if probe.video is None and request.url and tasks:
-            self._emit(job_id, "ingest", f"Downloading {len(tasks)} fights", 0.6)
+            self._emit(job_id, "edit", f"Downloading {len(tasks)} fights", 0.5)
             probe = self._attach_fight_video(request, tasks, work, cfg)
             facecam = profile.facecam or detect_facecam(Path(tasks[0]["media"]), cfg)
             layout = choose_layout(probe, facecam, cfg, options.layout or profile.layout)
@@ -224,6 +235,9 @@ class Pipeline:
         tasks = self._keep_visible_fights(tasks, options, cfg, job_id)
         self._emit(job_id, "edit", f"Editing {len(tasks)} clips", 1.0)
         workers = cfg.jobs.parallel_renders or max(1, min(4, (os.cpu_count() or 2) // 2))
+        self._render_done = 0
+        self._render_total = max(1, len(tasks) * max(1, len(platforms)))
+        self._emit(job_id, "render", "Rendering the vertical clips", 0.0)
 
         def _collect(future_result: tuple[list[ClipMetadata], dict[tuple[int, str], str]]) -> None:
             clips, shot = future_result
@@ -244,6 +258,7 @@ class Pipeline:
                     self._check()
                     _collect(future.result())
         stage_times["render"] = time.monotonic() - t0
+        self._emit(job_id, "render", "Renders finished", 1.0)
         self._write_review(review, run_dir)
         if self._vod_shift and meta.duration_s:
             duration = meta.duration_s
@@ -276,20 +291,33 @@ class Pipeline:
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         url = request.url or ""
         pad = cfg.tools.section_render_pad_s
+        total = max(1, len(tasks))
         for index, task in enumerate(tasks, start=1):
             self._check()
             edl: EDL = task["edl"]
             start = max(0.0, edl.source_start - pad)
             end = edl.source_end + pad
-            self._emit("ingest", "ingest", f"Downloading fight {index} of {len(tasks)}", index / max(1, len(tasks)))
+            expected = estimate_bytes(max(0.1, end - start), cfg.tools.bitrate_fallback_bps, cfg, clips=0)
             dest = work / f"take_{task['candidate'].clip_id}.mp4"
-            result = self.downloader.download(
+
+            def _fight_progress(done: float, index=index, total=total) -> None:
+                self._emit(
+                    self._job_id,
+                    "edit",
+                    f"Downloading fight {index} of {total}",
+                    0.5 + 0.5 * ((index - 1) + done) / total,
+                )
+
+            self._emit(self._job_id, "edit", f"Downloading fight {index} of {total}", 0.5 + 0.5 * (index - 1) / total)
+            result = self._download_watched(
                 url,
                 dest,
                 fmt=cfg.tools.ytdlp_format_skim_video,
                 sections=[(start, end)],
                 cookies=cookies,
                 config=cfg,
+                expected_bytes=expected,
+                on_bytes=_fight_progress,
             )
             task["media"] = Path(result.path)
             task["time_offset"] = start
@@ -359,8 +387,13 @@ class Pipeline:
         cfg.selection.max_transcript_spans = max(1, min(wanted, cfg.scout.windows))
         cfg.selection.max_clips = 1 if request.options.test_one else wanted
 
+        seen = {"n": 0}
+        parts = cfg.progress.ingest_parts
+
         def progress(message: str) -> None:
-            self._emit("ingest", "ingest", message, 0.45)
+            seen["n"] += 1
+            done = min(0.95, seen["n"] / 8)
+            self._emit(self._job_id, "ingest", message, parts.meta + parts.download * done)
 
         cache_dir = vod_cache_dir(Path(request.destination), parsed.vod_id or "vod")
         take = fetch_fast_take(
@@ -400,6 +433,8 @@ class Pipeline:
             warnings.extend(probe.warnings)
             needed = estimate_bytes(probe.duration_s, probe.bit_rate, cfg)
             ensure_free_space(Path(request.destination), needed, cfg, full_download=False)
+            parts = cfg.progress.ingest_parts
+            self._emit(self._job_id, "ingest", "Reading the local file", parts.meta + parts.download)
             chat = self._chat(None, request, cfg, warnings)
             meta = VodMetadata(
                 url=None,
@@ -407,6 +442,7 @@ class Pipeline:
                 login=request.options.streamer_login or "",
                 source="file",
             )
+            self._emit(self._job_id, "ingest", "Source file is ready", 1.0)
             return meta, path, probe, chat, 0, 0
         parsed = parse_twitch_url(source)
         if request.options.mode != "full_download":
@@ -432,15 +468,28 @@ class Pipeline:
         work.mkdir(parents=True, exist_ok=True)
         dest = work / ("source.mp4" if full else "analysis.m4a")
         fmt = cfg.tools.ytdlp_format_full if full else cfg.tools.ytdlp_format_skim_audio
-        self._emit(
-            "ingest",
-            "ingest",
-            "Downloading the whole video" if full else "Downloading the sound first. Picture comes back only for the fights.",
-            0.3,
+        parts = cfg.progress.ingest_parts
+        self._emit(self._job_id, "ingest", "Metadata is ready", parts.meta)
+        download_message = (
+            "Downloading the whole video" if full else "Downloading the sound first. Picture comes back only for the fights."
         )
+        expected = estimate_bytes(meta.duration_s or 0, cfg.tools.bitrate_fallback_bps, cfg, clips=0)
+
+        def _download_progress(done: float) -> None:
+            self._emit(self._job_id, "ingest", download_message, parts.meta + parts.download * done)
+
+        self._emit(self._job_id, "ingest", download_message, parts.meta)
         try:
-            result = self.downloader.download(
-                source, dest, fmt=fmt, sections=None, cookies=cookies, config=cfg, merge=full
+            result = self._download_watched(
+                source,
+                dest,
+                fmt=fmt,
+                sections=None,
+                cookies=cookies,
+                config=cfg,
+                merge=full,
+                expected_bytes=expected,
+                on_bytes=_download_progress,
             )
         except Exception as exc:
             if isinstance(exc, ClipForgeError) and exc.user_message == "Cancelled.":
@@ -451,8 +500,10 @@ class Pipeline:
             else:
                 raise
         media = Path(result.path)
+        self._emit(self._job_id, "ingest", "Checking the download", parts.meta + parts.download)
         probe = probe_media(media, cfg, allow_audio_only=not full)
         warnings.extend(probe.warnings)
+        self._emit(self._job_id, "ingest", "Reading chat", parts.meta + parts.download + parts.probe)
         chat = self._chat(parsed.vod_id, request, cfg, warnings)
         saved = 0
         if not full and meta.duration_s:
@@ -487,16 +538,28 @@ class Pipeline:
             bundle = SignalBundle.model_validate_json(signals_path.read_text(encoding="utf-8"))
             transcript = Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
             features = {name: np.asarray(series.values, dtype=np.float64) for name, series in bundle.series.items()}
+            self._emit(self._job_id, "signals", "Signals ready", 1.0)
             return features, transcript, bundle, bundle.duration_s
         wav = cache.path("audio.wav")
+        self._emit(self._job_id, "signals", "Extracting audio", 0.05)
         extract_wav(media, wav, probe, cfg, options.audio_track)
-        raw = analyze_audio(wav, cfg)
+        self._emit(self._job_id, "signals", "Measuring the sound", 0.12)
+        raw = analyze_audio(wav, cfg, progress=lambda done: self._emit(self._job_id, "signals", "Measuring the sound", 0.12 + 0.28 * done))
         duration = float(raw.pop("duration_s")[0])
         if probe.video is None:
             count = samples_for(duration, cfg.sample_rate_hz)
             raw.update({name: np.zeros(count) for name in ("visual_motion", "visual_static", "visual_cut")})
+            self._emit(self._job_id, "signals", "Picture is skipped for this source", 0.55)
         else:
-            raw.update(visual_series(media, duration, cfg))
+            self._emit(self._job_id, "signals", "Measuring the picture", 0.40)
+            raw.update(
+                visual_series(
+                    media,
+                    duration,
+                    cfg,
+                    progress=lambda done: self._emit(self._job_id, "signals", "Measuring the picture", 0.40 + 0.20 * done),
+                )
+            )
         if chat.messages:
             chat_raw = chat_series(chat, duration, cfg)
             lag = estimate_lag(raw["audio_loudness"], chat_raw["chat_rate"], cfg)
@@ -504,8 +567,10 @@ class Pipeline:
                 raw[name] = shift_earlier(values, lag, cfg.sample_rate_hz)
         else:
             lag = None
+        self._emit(self._job_id, "signals", "Reading speech", 0.62)
         transcript = self._transcript(options, wav, raw, duration, cfg, warnings)
         raw.update(transcript_series(transcript, duration, cfg))
+        self._emit(self._job_id, "signals", "Combining the signals", 0.94)
         score = fuse({key: value for key, value in raw.items() if key in {
             "audio_loudness", "audio_onset", "audio_shout", "audio_burst", "chat_rate", "chat_burst", "chat_emote",
             "chat_caps", "transcript_excitement", "transcript_rate", "visual_motion", "visual_cut",
@@ -545,7 +610,12 @@ class Pipeline:
         if spans is None:
             warnings.append("No energy peaks were found before transcription.")
         try:
-            transcript = transcribe(wav, cfg, spans if options.mode == "smart_skim" else None)
+            transcript = transcribe(
+                wav,
+                cfg,
+                spans if options.mode == "smart_skim" else None,
+                progress=lambda done: self._emit(self._job_id, "signals", "Reading speech", 0.62 + 0.30 * done),
+            )
             if cached is not None:
                 cached.parent.mkdir(parents=True, exist_ok=True)
                 cached.write_text(transcript.model_dump_json(), encoding="utf-8")
@@ -584,6 +654,7 @@ class Pipeline:
         peaks = pick_peaks(features["fused"], cfg)
         if options.focus_windows:
             peaks = [peak for peak in peaks if self._in_focus(peak, options.focus_windows)]
+        self._emit(self._job_id, "select", "Scoring peaks", 0.2)
         kept, review = select_candidates(
             peaks,
             features,
@@ -600,7 +671,10 @@ class Pipeline:
         )
         client = make_client(options.llm_provider, cfg)
         judged: list[Candidate] = []
-        for candidate in kept:
+        total = max(1, len(kept))
+        self._emit(self._job_id, "select", "Choosing moments", 0.45)
+        for index, candidate in enumerate(kept):
+            self._emit(self._job_id, "select", f"Checking moment {index + 1} of {len(kept)}", 0.45 + 0.50 * index / total)
             if client is None:
                 judged.append(candidate)
                 continue
@@ -784,11 +858,12 @@ class Pipeline:
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
             self._store_clip(request, meta, shown, platform, edl, paths)
             rendered.append(metadata)
+            self._render_done += 1
             self._emit(
-                meta.vod_id or meta.login,
+                self._job_id,
                 "render",
                 f"Rendered {paths['mp4'].name}",
-                0.8,
+                min(1.0, self._render_done / max(1, self._render_total)),
                 kind="clip_ready",
                 file=str(paths["mp4"]),
                 thumb=str(thumb),
@@ -852,13 +927,78 @@ class Pipeline:
     def _emit(self, job_id: str, stage: str, message: str, fraction: float, **payload) -> None:
         self._check()
         kind = str(payload.pop("kind", "progress"))
+        snap = self._progress.note(stage, fraction)
+        payload = {
+            **payload,
+            "stage_fractions": snap.stage_fractions,
+            "ui_step": snap.ui_step,
+            "ui_status": snap.ui_status,
+        }
         self.bus.emit(
-            ProgressEvent(job_id=job_id, stage=stage, message=message, fraction=fraction, payload=payload, kind=kind)
+            ProgressEvent(
+                job_id=job_id or self._job_id,
+                stage=stage,
+                message=message,
+                fraction=max(0.0, min(1.0, fraction)),
+                overall=snap.overall,
+                eta_seconds=snap.eta_seconds,
+                eta_label=snap.eta_label,
+                payload=payload,
+                kind=kind,
+            )
         )
+
+    def _download_watched(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        fmt: str,
+        sections: list[tuple[float, float]] | None,
+        cookies: Path | None,
+        config: AppConfig,
+        expected_bytes: int,
+        on_bytes,
+        merge: bool = True,
+    ):
+        """Watch bytes on disk while the downloader runs. The download module itself is unchanged."""
+        stop = threading.Event()
+        expected = max(1, int(expected_bytes))
+
+        def watch() -> None:
+            while not stop.wait(config.progress.eta.watch_interval_s):
+                written = _bytes_on_disk(dest)
+                on_bytes(min(0.99, written / expected))
+
+        watcher = threading.Thread(target=watch, name="clipforge-download-watch", daemon=True)
+        watcher.start()
+        try:
+            result = self.downloader.download(
+                url, dest, fmt=fmt, sections=sections, cookies=cookies, config=config, merge=merge
+            )
+            on_bytes(1.0)
+            return result
+        finally:
+            stop.set()
+            watcher.join(timeout=1.0)
 
     def _check(self) -> None:
         if self._cancel:
             raise ClipForgeError("Cancelled.")
+
+
+def _bytes_on_disk(dest: Path) -> int:
+    """Count the destination and any in-progress sidecar files."""
+    total = 0
+    if dest.is_file():
+        total += dest.stat().st_size
+    if dest.parent.is_dir():
+        for match in dest.parent.glob(dest.stem + ".*"):
+            if match == dest:
+                continue
+            if match.is_file():
+                total += match.stat().st_size
+    return total
 
 
 def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken]) -> Path:

@@ -262,6 +262,41 @@ encode:
 jobs:
   parallel_renders: 0
 
+progress:
+  stage_weights:
+    ingest: 0.22
+    signals: 0.28
+    select: 0.10
+    edit: 0.08
+    render: 0.28
+    output: 0.04
+  ui_steps:
+    - key: ingest
+      label: Get the video
+      stages: [ingest]
+    - key: analyze
+      label: Analyze
+      stages: [signals]
+    - key: pick
+      label: Pick moments
+      stages: [select]
+    - key: render
+      label: Render
+      stages: [edit, render, output]
+  eta:
+    ema_alpha: 0.22
+    min_elapsed_s: 6
+    min_progress: 0.04
+    min_samples: 3
+    stall_rise: 1.0
+    range_slack: 0.35
+    watch_interval_s: 0.4
+  ingest_parts:
+    meta: 0.12
+    download: 0.72
+    probe: 0.08
+    chat: 0.08
+
 llm:
   provider: "off"
   anthropic_model: "claude-sonnet-4-5"

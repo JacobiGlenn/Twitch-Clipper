@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from clipforge.core.config import AppConfig, ProgressUiStep
 from clipforge.core.events import ProgressEvent
 
 _STAGE = {
@@ -26,14 +27,13 @@ _STAGE = {
     "render": "Rendering the vertical clips",
     "output": "Saved",
 }
-_SPAN = {
-    "ingest": (0.0, 0.2),
-    "signals": (0.2, 0.45),
-    "select": (0.45, 0.55),
-    "edit": (0.55, 0.62),
-    "render": (0.62, 0.95),
-    "output": (0.95, 1.0),
-}
+
+_DEFAULT_STEPS = [
+    ProgressUiStep(key="ingest", label="Get the video", stages=["ingest"]),
+    ProgressUiStep(key="analyze", label="Analyze", stages=["signals"]),
+    ProgressUiStep(key="pick", label="Pick moments", stages=["select"]),
+    ProgressUiStep(key="render", label="Render", stages=["edit", "render", "output"]),
+]
 
 
 def format_elapsed(seconds: float) -> str:
@@ -53,8 +53,17 @@ class JobView(QWidget):
     open_folder = Signal()
     open_review = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, config: AppConfig | None = None) -> None:
         super().__init__()
+        self._steps = list(config.progress.ui_steps) if config is not None else list(_DEFAULT_STEPS)
+        self._weights = config.progress.stage_weights.model_dump() if config is not None else {
+            "ingest": 0.22,
+            "signals": 0.28,
+            "select": 0.10,
+            "edit": 0.08,
+            "render": 0.28,
+            "output": 0.04,
+        }
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 24, 32, 24)
         layout.setSpacing(12)
@@ -74,10 +83,15 @@ class JobView(QWidget):
         self.bar.setValue(0)
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(10)
+        self.checklist = QLabel("")
+        self.checklist.setObjectName("stageChecklist")
+        self.checklist.setWordWrap(True)
         self.clips = QListWidget()
         self.clips.setViewMode(QListWidget.ViewMode.IconMode)
         self.clips.setIconSize(QSize(108, 160))
         self.overall = 0.0
+        self._eta_label: str | None = None
+        self._step_status = {step.key: "pending" for step in self._steps}
         self.clips.setMovement(QListWidget.Movement.Static)
         self.clips.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.clips.setSpacing(8)
@@ -108,6 +122,7 @@ class JobView(QWidget):
         layout.addWidget(self.detail)
         layout.addWidget(self.elapsed)
         layout.addWidget(self.bar)
+        layout.addWidget(self.checklist)
         layout.addWidget(self.clip_hint)
         layout.addWidget(self.clips)
         layout.addWidget(self.log)
@@ -116,6 +131,7 @@ class JobView(QWidget):
         self.back_button.clicked.connect(self.back.emit)
         self.review_button.clicked.connect(self.open_review.emit)
         self.folder_button.clicked.connect(self.open_folder.emit)
+        self._paint_checklist()
 
     def reset(self) -> None:
         """Clear the screen for a new run."""
@@ -124,26 +140,46 @@ class JobView(QWidget):
         self.elapsed.setText("0:00")
         self.bar.setValue(0)
         self.overall = 0.0
+        self._eta_label = None
+        self._step_status = {step.key: "pending" for step in self._steps}
+        if self._steps:
+            self._step_status[self._steps[0].key] = "current"
         self.clips.clear()
         self.clip_hint.show()
         self.log.clear()
         self.cancel_button.setEnabled(True)
+        self._paint_checklist()
 
-    def set_elapsed(self, seconds: float, eta_seconds: float | None = None) -> None:
-        """Update the clock. ETA appears once the bar has moved."""
+    def set_elapsed(self, seconds: float, eta_seconds: float | None = None, eta_label: str | None = None) -> None:
+        """Update the clock. The ETA stays hidden until the run has enough signal."""
         text = format_elapsed(seconds)
-        if eta_seconds is not None and eta_seconds >= 0:
-            text = f"{text}   ·   about {format_elapsed(eta_seconds)} left"
+        label = eta_label if eta_label is not None else self._eta_label
+        if label:
+            text = f"{text}   ·   {label} left"
         self.elapsed.setText(text)
 
     def add_event(self, event: ProgressEvent) -> None:
-        """Move the single bar and list any clip that just finished."""
-        self.stage.setText(_STAGE.get(event.stage, event.stage))
+        """Move the bar from weighted overall progress and list any clip that just finished."""
+        step_key = str(event.payload.get("ui_step") or "")
+        title = _STAGE.get(event.stage, event.stage)
+        for step in self._steps:
+            if step.key == step_key or event.stage in step.stages:
+                title = step.label
+                break
+        self.stage.setText(title)
         self.detail.setText(event.message)
-        start, end = _SPAN.get(event.stage, (0.0, 1.0))
-        overall = start + (end - start) * event.fraction
-        self.overall = max(self.overall, max(0.0, min(1.0, overall)))
+        overall = event.overall
+        if overall is None:
+            overall = self._fallback_overall(event.stage, event.fraction)
+        self.overall = max(self.overall, max(0.0, min(1.0, float(overall))))
         self.bar.setValue(int(self.overall * 1000))
+        self._eta_label = event.eta_label
+        status = event.payload.get("ui_status")
+        if isinstance(status, dict):
+            self._step_status = {str(key): str(value) for key, value in status.items()}
+        else:
+            self._mark_step(event.stage)
+        self._paint_checklist()
         self.log.appendPlainText(event.message)
         thumb = event.payload.get("thumb")
         if thumb:
@@ -153,3 +189,42 @@ class JobView(QWidget):
                 item.setIcon(pixmap)
             self.clips.addItem(item)
             self.clip_hint.hide()
+
+    def mark_done(self) -> None:
+        """Fill the bar and check every step after a successful run."""
+        self.overall = 1.0
+        self.bar.setValue(1000)
+        self._eta_label = None
+        self._step_status = {step.key: "done" for step in self._steps}
+        self._paint_checklist()
+
+    def _fallback_overall(self, stage: str, fraction: float) -> float:
+        total = sum(self._weights.values()) or 1.0
+        done = 0.0
+        for name, weight in self._weights.items():
+            if name == stage:
+                done += weight * max(0.0, min(1.0, fraction))
+                break
+            done += weight
+        return done / total
+
+    def _mark_step(self, stage: str) -> None:
+        seen_current = False
+        for step in self._steps:
+            if stage in step.stages:
+                self._step_status[step.key] = "current"
+                seen_current = True
+            elif not seen_current:
+                self._step_status[step.key] = "done"
+            else:
+                self._step_status[step.key] = "pending"
+
+    def _paint_checklist(self) -> None:
+        marks = {"done": "✓", "current": "●", "pending": "○"}
+        lines = []
+        for step in self._steps:
+            state = self._step_status.get(step.key, "pending")
+            mark = marks.get(state, "○")
+            suffix = "  ← now" if state == "current" else ""
+            lines.append(f"{mark}  {step.label}{suffix}")
+        self.checklist.setText("\n".join(lines))

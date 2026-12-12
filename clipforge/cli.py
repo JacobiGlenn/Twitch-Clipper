@@ -46,7 +46,12 @@ def doctor(dest: Path | None = typer.Option(None, "--dest", help="Where to write
 @app.command("jobs")
 def jobs(dest: Path = typer.Option(..., "--dest", help="Destination folder whose job database to list.")) -> None:
     """List jobs stored for a destination."""
-    store = JobStore(dest / ".clipforge" / "jobs.sqlite")
+    from clipforge.core.paths import cache_dir
+
+    config = load_config()
+    store = JobStore(cache_dir(config.paths.settings_dirname) / "jobs.sqlite")
+    if not store.list_jobs():
+        store = JobStore(dest / ".clipforge" / "jobs.sqlite")
     rows = store.list_jobs()
     if not rows:
         typer.echo("No jobs.")
@@ -76,6 +81,23 @@ def setup(
     settings.wizard_done = True
     path = save_settings(config, settings)
     typer.echo(path)
+
+
+feedback_app = typer.Typer(help="Clip ratings stored in the app data folder.")
+app.add_typer(feedback_app, name="feedback")
+
+
+@feedback_app.command("report")
+def feedback_report(
+    days: int | None = typer.Option(None, "--days", help="How many days of ratings to include. Default is the YAML window."),
+) -> None:
+    """Summarize recent clip ratings and suggest config changes."""
+    from clipforge.feedback.report import build_report, format_report
+    from clipforge.feedback.store import FeedbackStore
+
+    config = load_config()
+    report = build_report(FeedbackStore(config), days)
+    typer.echo(format_report(report))
 
 
 @app.command("gui")
@@ -117,12 +139,16 @@ def run(
     from clipforge.core.pipeline import Pipeline
 
     config = load_config()
-    configure_logging(dest / ".clipforge" / "clipforge.log")
+    from clipforge.core.paths import cache_dir
+
+    configure_logging(cache_dir(config.paths.settings_dirname) / "clipforge.log")
     url = None
     files: list[str] = []
     for source in sources:
-        if source.startswith("http://") or source.startswith("https://"):
-            url = source
+        from clipforge.ingest.urlparse import looks_like_twitch_url, normalize_twitch_url
+
+        if source.startswith("http://") or source.startswith("https://") or looks_like_twitch_url(source):
+            url = normalize_twitch_url(source)
         else:
             files.append(str(Path(source)))
     if not files and url is None:

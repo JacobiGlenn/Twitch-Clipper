@@ -55,6 +55,13 @@ def user_dir(dirname: str) -> Path:
     return Path.home() / dirname
 
 
+def cache_dir(dirname: str) -> Path:
+    """App cache for VOD reruns, job work, and logs. Not the user's clip folder."""
+    path = user_dir(dirname) / "cache"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def profiles_dir() -> Path:
     """Return the repo profiles directory, creating it if needed."""
     path = repo_root() / "profiles"

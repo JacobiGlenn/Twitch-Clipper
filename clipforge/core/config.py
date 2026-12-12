@@ -18,6 +18,27 @@ class _Strict(BaseModel):
 
 class PathsConfig(_Strict):
     settings_dirname: str
+    feedback_dirname: str = "feedback"
+    feedback_record_template: str = "{clip_key}.json"
+    feedback_index_filename: str = "index.json"
+    feedback_review_filename: str = "review.json"
+
+
+class FeedbackConfig(_Strict):
+    """Rating controls and the two-week review window. Numbers live in YAML."""
+
+    review_days: int = 14
+    report_days: int = 14
+    min_rating: int = 1
+    max_rating: int = 5
+    notes_save_ms: int = 400
+    tags: list[str] = [
+        "great moment",
+        "bad cut",
+        "bad captions",
+        "boring",
+        "missing context",
+    ]
 
 
 class DiskConfig(_Strict):
@@ -222,6 +243,22 @@ class EditorConfig(_Strict):
     playhead_width_px: int
 
 
+class OverviewConfig(_Strict):
+    """Video overview screen. Sizes, trash time, and labels live in YAML."""
+
+    trash_dirname: str
+    trash_keep_s: float
+    day_s: float
+    hour_s: float
+    card_width: int
+    thumb_width: int
+    thumb_height: int
+    grid_gap: int
+    score_decimals: int
+    preview_caption_words: int
+    platform_labels: dict[str, str]
+
+
 class SensitiveConfig(_Strict):
     mask_token: str
     bleep_hz: float
@@ -409,6 +446,7 @@ class ScoutConfig(_Strict):
     clip_s: float = 20
     lead_s: float = 4
     beam_size: int = 1
+    whisper_model: str = "base"
     hud_sample_s: float = 1.5
     measure_loudness: bool = False
     concat_copy: bool = True
@@ -445,6 +483,19 @@ class GuiConfig(_Strict):
         default_factory=lambda: {
             "valorant": "Valorant",
             "general": "Anything",
+        }
+    )
+
+
+class OutputConfig(_Strict):
+    """Final clip names. The destination folder keeps only these videos."""
+
+    filename: str = "{streamer}_stream{vod_id}_{platform}{n}.mp4"
+    platform_names: dict[str, str] = Field(
+        default_factory=lambda: {
+            "tiktok": "TikTok",
+            "instagram_reels": "Instagram",
+            "facebook_reels": "Facebook",
         }
     )
 
@@ -529,6 +580,7 @@ class AppConfig(_Strict):
     version: int
     sample_rate_hz: float
     paths: PathsConfig
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
     disk: DiskConfig
     tools: ToolConfig
     twitch: TwitchConfig
@@ -543,6 +595,7 @@ class AppConfig(_Strict):
     captions: CaptionsConfig
     hook: HookConfig
     editor: EditorConfig
+    overview: OverviewConfig
     sensitive: SensitiveConfig
     outro: OutroConfig
     encode: EncodeConfig
@@ -554,6 +607,7 @@ class AppConfig(_Strict):
     games: dict[str, GameProfile] = Field(default_factory=dict)
     scout: ScoutConfig = Field(default_factory=ScoutConfig)
     gui: GuiConfig = Field(default_factory=GuiConfig)
+    output: OutputConfig = Field(default_factory=OutputConfig)
     platforms: dict[str, PlatformPreset]
     caption_styles: dict[str, CaptionStyle]
     sensitive_terms: SensitiveTerms = Field(default_factory=lambda: SensitiveTerms(tiers={}, leetspeak={}))

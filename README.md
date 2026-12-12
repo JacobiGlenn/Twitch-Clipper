@@ -2,6 +2,8 @@
 
 ClipForge turns a long Twitch VOD, or a local video, into short vertical clips for TikTok, Instagram Reels, and Facebook Reels. It runs on your machine. It does not upload, post, or schedule anything.
 
+Main author: Jacobi Glenn ([JacobiGlenn](https://github.com/JacobiGlenn)).
+
 Each clip is 1080×1920 with cuts, word-by-word captions, a three-word hook, and a 2–5 second outro that credits the streamer. The destination folder also gets sidecar subtitles, post captions, per-clip metadata, and a report.
 
 Music detection is a heuristic. It cannot guarantee that copyrighted music was caught. Review every file before you post it. Clip your own content, or content you have permission to repost. Each clip records the source, the streamer, the timestamps, and a Twitch deep link when the source is a VOD.
@@ -32,12 +34,15 @@ Double-click **ClipForge** on the Desktop. Paste a Twitch link or drop a video i
 
 `clipforge gui` opens the same window from a terminal.
 
+In the clip editor, stars, tags, and a short note save immediately to the ClipForge app folder (`.clipforge/feedback` under your home directory unless `CLIPFORGE_HOME` is set). The destination folder stays for videos. **Review ratings** on the home screen, or `clipforge feedback report`, summarizes the last two weeks. After 14 days the home screen asks you to review that log.
+
 ## Command line
 
 ```bash
 clipforge --help
 clipforge doctor
 clipforge run ./video.mp4 --dest ~/Clips --streamer yourlogin --mode local_analysis --transcript ./transcript.json --chat ./chat.json
+clipforge feedback report
 ```
 
 Modes are `smart_skim` (default), `full_download`, and `local_analysis`. Platforms default to all three. `--llm off` is the default; heuristics score every moment. A cookies file is only for VODs your own account can already watch. Subscriber-only, private, and expired VODs fail with a short message.

@@ -11,6 +11,7 @@ from clipforge.core.errors import VodUnavailableError
 from clipforge.ingest.chat import load_chat
 from clipforge.ingest.downloader import YtDlpDownloader
 from clipforge.ingest.sections import format_td_time, format_ytdlp_section, plan_sections
+from clipforge.core.errors import ClipForgeError, VodUnavailableError
 from clipforge.ingest.twitch_meta import classify_download_error
 from clipforge.ingest.urlparse import parse_twitch_url
 
@@ -23,6 +24,15 @@ def test_parse_vod_and_clip() -> None:
     clip = parse_twitch_url("https://clips.twitch.tv/KindSlug")
     assert clip.kind == "clip"
     assert clip.clip_slug == "KindSlug"
+    bare = parse_twitch_url("twitch.tv/videos/1234567890")
+    assert bare.url.startswith("https://")
+    mobile = parse_twitch_url("https://m.twitch.tv/videos/1234567890?t=10s")
+    assert mobile.vod_id == "1234567890"
+    assert mobile.start_hint_s == 10
+    channel = parse_twitch_url("https://www.twitch.tv/someone/video/1234567890")
+    assert channel.vod_id == "1234567890"
+    mobile_clip = parse_twitch_url("https://m.twitch.tv/someone/clip/KindSlug")
+    assert mobile_clip.clip_slug == "KindSlug"
 
 
 def test_sections_merge_and_formats() -> None:
@@ -69,6 +79,28 @@ def test_mp4_merge_failure_is_not_a_raw_ffmpeg_dump() -> None:
     assert "picture and sound" in error.user_message
 
 
+def test_clip_metadata_does_not_invent_a_vod_id() -> None:
+    from clipforge.ingest.twitch_meta import metadata_from_info
+
+    parsed = parse_twitch_url("https://www.twitch.tv/someone/clip/KindSlug")
+    meta = metadata_from_info(parsed, {"id": "1781766988", "uploader": "Someone", "uploader_id": "someone", "duration": 22})
+    assert meta.clip_slug == "KindSlug"
+    assert meta.vod_id == "KindSlug"
+    parent = metadata_from_info(parsed, {"id": "1781766988", "video_id": "v2956233994", "duration": 22})
+    assert parent.vod_id == "2956233994"
+
+
+def test_forbidden_vod_is_unavailable() -> None:
+    error = classify_download_error("HTTP Error 403: Forbidden")
+    assert isinstance(error, VodUnavailableError)
+    assert "refused" in error.user_message.lower()
+
+
+def test_missing_ffmpeg_names_the_tool() -> None:
+    error = classify_download_error("You have requested downloading the video partially, but ffmpeg is not installed.")
+    assert "ffmpeg" in error.user_message.lower()
+
+
 def test_sub_only_is_a_clear_error() -> None:
     error = classify_download_error("unauthorized_entitlements")
     assert isinstance(error, VodUnavailableError)
@@ -93,6 +125,12 @@ def test_downloader_uses_section_ranges(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYDL)
     downloader = YtDlpDownloader()
+    blocked = classify_download_error("HTTP Error 403: Forbidden")
+    assert isinstance(blocked, VodUnavailableError)
+    assert "refused" in blocked.user_message
+    missing_ffmpeg = classify_download_error("ffmpeg is not installed")
+    assert isinstance(missing_ffmpeg, ClipForgeError)
+    assert "ffmpeg" in missing_ffmpeg.user_message.lower()
     downloader.download(
         "https://www.twitch.tv/videos/1",
         tmp_path / "source.mp4",

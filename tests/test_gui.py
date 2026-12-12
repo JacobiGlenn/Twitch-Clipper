@@ -60,6 +60,9 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     window.set_destination(tmp_path)
     window.link_input.setText("https://www.twitch.tv/videos/1")
     assert window.start.isEnabled() is True
+    assert window._source() == ("https://www.twitch.tv/videos/1", True)
+    window.link_input.setText("twitch.tv/videos/1")
+    assert window._source() == ("https://twitch.tv/videos/1", True)
     assert window.game_value() == app_config.gui.default_game
     assert window.clip_limit() == app_config.gui.default_max_clips
     assert window.platform_chips["tiktok"].isChecked()

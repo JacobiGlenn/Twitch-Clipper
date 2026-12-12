@@ -3,6 +3,23 @@ sample_rate_hz: 10
 
 paths:
   settings_dirname: ".clipforge"
+  feedback_dirname: "feedback"
+  feedback_record_template: "{clip_key}.json"
+  feedback_index_filename: "index.json"
+  feedback_review_filename: "review.json"
+
+feedback:
+  review_days: 14
+  report_days: 14
+  min_rating: 1
+  max_rating: 5
+  notes_save_ms: 400
+  tags:
+    - great moment
+    - bad cut
+    - bad captions
+    - boring
+    - missing context
 
 disk:
   safety_margin_fraction: 0.15
@@ -202,6 +219,22 @@ editor:
   word_min_px: 8
   playhead_width_px: 2
 
+overview:
+  trash_dirname: "trash"
+  trash_keep_s: 259200
+  day_s: 86400
+  hour_s: 3600
+  card_width: 196
+  thumb_width: 172
+  thumb_height: 306
+  grid_gap: 14
+  score_decimals: 1
+  preview_caption_words: 4
+  platform_labels:
+    tiktok: TikTok
+    instagram_reels: Reels
+    facebook_reels: Facebook
+
 sensitive:
   mask_token: "****"
   bleep_hz: 880
@@ -392,10 +425,18 @@ scout:
   clip_s: 20
   lead_s: 4
   beam_size: 1
+  whisper_model: base
   hud_sample_s: 1.5
   measure_loudness: false
   concat_copy: true
   windows: 4
+
+output:
+  filename: "{streamer}_stream{vod_id}_{platform}{n}.mp4"
+  platform_names:
+    tiktok: TikTok
+    instagram_reels: Instagram
+    facebook_reels: Facebook
 
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]

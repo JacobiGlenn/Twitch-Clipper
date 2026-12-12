@@ -42,7 +42,9 @@ class DropZone(QLabel):
             else:
                 urls.append(url.toString())
         text = event.mimeData().text().strip()
-        if text.startswith("http") and text not in urls:
+        from clipforge.ingest.urlparse import looks_like_twitch_url
+
+        if (text.startswith("http") or looks_like_twitch_url(text)) and text not in urls:
             urls.append(text)
         if urls:
             self.urls_dropped.emit(urls)

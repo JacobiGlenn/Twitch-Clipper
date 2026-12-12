@@ -55,6 +55,9 @@ class YtDlpDownloader:
         """Metadata only. No file is written."""
         from yt_dlp import YoutubeDL
 
+        from clipforge.ingest.urlparse import normalize_twitch_url
+
+        url = normalize_twitch_url(url)
         opts = self._base_opts(cookies, download=False)
         try:
             with YoutubeDL(opts) as ydl:
@@ -80,6 +83,9 @@ class YtDlpDownloader:
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import download_range_func
 
+        from clipforge.ingest.urlparse import normalize_twitch_url
+
+        url = normalize_twitch_url(url)
         dest.parent.mkdir(parents=True, exist_ok=True)
         opts = self._base_opts(cookies, download=True)
         opts["format"] = fmt
@@ -121,6 +127,12 @@ class YtDlpDownloader:
             "continuedl": True,
             "skip_download": not download,
         }
+        try:
+            from clipforge.core.ffmpeg import resolve_ffmpeg
+
+            opts["ffmpeg_location"] = str(Path(resolve_ffmpeg()).parent)
+        except Exception:
+            pass
         if cookies is not None:
             if not cookies.is_file():
                 raise ClipForgeError(f"Cookies file not found: {cookies}")

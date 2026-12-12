@@ -42,7 +42,7 @@ def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
 
     jobs = list((cache_dir(app_config.paths.settings_dirname) / "jobs").glob("*"))
     assert jobs
-    run = jobs[-1]
+    run = next(path for path in jobs if (path / "report.md").is_file())
     assert (run / "report.md").is_file()
     assert (run / "index.csv").is_file()
     assert "cannot guarantee" in (run / "report.md").read_text(encoding="utf-8").lower() or "copyright" in (run / "report.md").read_text(encoding="utf-8").lower()

@@ -164,6 +164,217 @@ def test_review_editor_loads_a_clip(tmp_path, app_config) -> None:
     assert 0 in edit["cut_word_indices"]
     window.review.player.toggle()
     assert window.review.rerender.isEnabled()
+    assert window.review.list.item(0).text() == "Watch This Moment"
+    assert window.review.platforms == {}
+    assert window.review.captions.objectName() == "captionsToggle"
+    assert window.review.save_button.isEnabled() is False
+
+
+def _editor_payload(mp4: Path) -> dict:
+    return {
+        "clip_id": 1,
+        "platform": "tiktok",
+        "streamer": "caster",
+        "source_start": "0:00",
+        "source_end": "0:08",
+        "source_start_s": 0,
+        "source_end_s": 8,
+        "clip_length_s": 8,
+        "outro_length_s": 0,
+        "virality_score": 7,
+        "reasons": ["clear payoff", "audible speech"],
+        "biggest_retention_risk": "slow hook",
+        "primary_category": "funny",
+        "categories": ["funny"],
+        "platform_fit": {"tiktok": 8},
+        "hook_title": "Watch This Moment",
+        "layout": "blur_fill",
+        "words": [
+            {"text": "hello", "start": 0.2, "end": 0.6, "index": 0},
+            {"text": "there", "start": 0.7, "end": 1.1, "index": 1},
+        ],
+        "files": {"mp4": str(mp4), "json": str(mp4.with_suffix(".json"))},
+    }
+
+
+def test_editor_empty_folder_has_a_way_back(tmp_path, app_config) -> None:
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(app_config, skip_wizard=True)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    window.review.load_folder(empty)
+    assert window.review.list.count() == 0
+    assert window.review.empty.isHidden() is False
+    assert "No clips" in window.review.empty.title.text()
+    assert window.review.back_button.isEnabled()
+    assert window.review.save_button.isEnabled() is False
+    assert window.review.rerender.isEnabled() is False
+    assert window.review.export_button.isEnabled() is False
+
+
+def test_editor_missing_file_is_a_failure_state(tmp_path, app_config) -> None:
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(app_config, skip_wizard=True)
+    run = tmp_path / "run"
+    folder = run / "shared"
+    folder.mkdir(parents=True)
+    missing = folder / "clip.mp4"
+    payload = _editor_payload(missing)
+    (folder / "clip.json").write_text(json.dumps(payload), encoding="utf-8")
+    window.review.load_folder(run)
+    assert window.review.status_chip.text() == "Failed"
+    assert "missing" in window.review.status.text().lower()
+    assert window.review.empty.isHidden() is False
+    assert window.review.player.play.isEnabled() is False
+    assert window.review.export_button.isEnabled() is False
+    assert window.review.rerender.isEnabled() is True
+    assert window.review.back_button.isEnabled()
+    assert window.review.status.text() != "clip.json"
+
+
+def test_editor_subtitles_toggle_and_save(tmp_path, app_config) -> None:
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(app_config, skip_wizard=True)
+    run = tmp_path / "run"
+    folder = run / "shared"
+    folder.mkdir(parents=True)
+    mp4 = folder / "clip.mp4"
+    mp4.write_bytes(b"not-a-real-mp4")
+    (folder / "clip.json").write_text(json.dumps(_editor_payload(mp4)), encoding="utf-8")
+    window.review.load_folder(run)
+    window.review.captions.setChecked(False)
+    assert window.review.player.canvas.captions_visible is False
+    assert window.review.is_dirty() is True
+    assert window.review.save_button.isEnabled() is True
+    saved = window.review.save_edit()
+    assert saved is not None
+    payload = json.loads(saved.read_text(encoding="utf-8"))
+    assert payload["edit"]["captions_enabled"] is False
+    assert payload["captions_enabled"] is False
+    assert window.review.is_dirty() is False
+    assert window.review.status_chip.text() == "Saved"
+    assert window.review.status.text() == "Saved."
+    assert window.review.save_button.isEnabled() is False
+
+
+def test_editor_unsaved_prompt_can_cancel_or_save(tmp_path, app_config) -> None:
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(app_config, skip_wizard=True)
+    run = tmp_path / "run"
+    folder = run / "shared"
+    folder.mkdir(parents=True)
+    mp4 = folder / "clip.mp4"
+    mp4.write_bytes(b"not-a-real-mp4")
+    (folder / "clip.json").write_text(json.dumps(_editor_payload(mp4)), encoding="utf-8")
+    window.review.load_folder(run)
+    window.review.zoom.setValue(70)
+    assert window.review.is_dirty() is True
+    window.review._leave_answer = "cancel"
+    left: list[bool] = []
+    window.review.back.connect(lambda: left.append(True))
+    window.review.back_button.click()
+    assert left == []
+    assert window.review.is_dirty() is True
+    window.review._leave_answer = "save"
+    window.review.back_button.click()
+    assert left == [True]
+    assert window.review.is_dirty() is False
+    assert json.loads((folder / "clip.json").read_text(encoding="utf-8"))["edit"]["zoom"] == 0.7
+
+
+def test_editor_keyboard_nudges_captions_and_trims(tmp_path, app_config) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(app_config, skip_wizard=True)
+    run = tmp_path / "run"
+    folder = run / "shared"
+    folder.mkdir(parents=True)
+    mp4 = folder / "clip.mp4"
+    mp4.write_bytes(b"not-a-real-mp4")
+    (folder / "clip.json").write_text(json.dumps(_editor_payload(mp4)), encoding="utf-8")
+    window.review.load_folder(run)
+    canvas = window.review.player.canvas
+    start_x = canvas.caption.x_fraction
+    canvas.setFocus()
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    canvas.keyPressEvent(event)
+    assert canvas.caption.x_fraction > start_x
+    timeline = window.review.player.timeline
+    timeline.set_playhead(1.5)
+    timeline.trim_in_at_playhead()
+    assert timeline.trim_start == 1.5
+    timeline.set_playhead(6.0)
+    timeline.trim_out_at_playhead()
+    assert timeline.trim_end == 6.0
+    window.review.player.timeline.set_playhead(0.3)
+    window.review._cut_word()
+    assert 0 in window.review.player.timeline.cut
+    assert window.review.player.canvas.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    assert window.review.player.timeline.focusPolicy() == Qt.FocusPolicy.StrongFocus
+
+
+def test_editor_no_audio_clip_says_so(tmp_path, app_config) -> None:
+    import time
+
+    from clipforge.core.ffmpeg import run_ffmpeg
+
+    app = QApplication.instance() or QApplication([])
+    video = tmp_path / "silent.mp4"
+    run_ffmpeg(
+        app_config,
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x90:rate=8:duration=1",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(video),
+        ],
+    )
+    window = MainWindow(app_config, skip_wizard=True)
+    run = tmp_path / "run"
+    folder = run / "shared"
+    folder.mkdir(parents=True)
+    target = folder / "clip.mp4"
+    target.write_bytes(video.read_bytes())
+    (folder / "clip.json").write_text(json.dumps(_editor_payload(target)), encoding="utf-8")
+    window.review.load_folder(run)
+    if window.review.player.player is None:
+        return
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and window.review.player._duration_ms <= 0:
+        app.processEvents()
+        time.sleep(0.02)
+    app.processEvents()
+    if window.review.player._duration_ms <= 0:
+        raise AssertionError("the silent preview never loaded, so the no-audio state could not be checked")
+    assert window.review.player.has_audio is False
+    assert window.review.audio_note.isHidden() is False
+    assert "no audio" in window.review.audio_note.text().lower()
+    assert window.review.player.play.isEnabled()
+
+
+def test_editor_has_no_platform_controls(app_config) -> None:
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(app_config, skip_wizard=True)
+    labels = " ".join(
+        widget.text()
+        for widget in window.review.findChildren(type(window.review.status))
+        if hasattr(widget, "text")
+    ).lower()
+    for word in ("tiktok", "instagram", "facebook", "reels"):
+        assert word not in labels
+    assert window.review.platforms == {}
+    assert window.review.rerender.objectName() == "secondary"
+    assert window.review.save_button.objectName() == "primary"
+    assert window.review.zoom_value.text()
+    assert window.review.music.credit.text()
 
 
 def test_export_copies_enabled_platforms(tmp_path) -> None:

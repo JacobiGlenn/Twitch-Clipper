@@ -220,6 +220,12 @@ editor:
   scale_handle_px: 14
   word_min_px: 8
   playhead_width_px: 2
+  nudge_fraction: 0.01
+  scale_step: 0.05
+  trim_step_s: 0.1
+  scrub_burst_ms: 220
+  load_timeout_ms: 2500
+  blur_downscale: 8
 
 overview:
   trash_dirname: "trash"

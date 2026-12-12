@@ -79,7 +79,7 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert "Analyze" in window.job_view.checklist.text()
     assert "Pick moments" in window.job_view.checklist.text()
     assert "Render" in window.job_view.checklist.text()
-    assert window.review.back_button.text() == "Back to progress"
+    assert window.review.back_button.text() == "Back"
     assert window.review.rerender.text() == "Re-render"
     assert window.review.export_button.text() == "Export"
     assert window.review.player.play.text() == "Play"

@@ -99,6 +99,27 @@ def test_forbidden_vod_is_unavailable() -> None:
 def test_missing_ffmpeg_names_the_tool() -> None:
     error = classify_download_error("You have requested downloading the video partially, but ffmpeg is not installed.")
     assert "ffmpeg" in error.user_message.lower()
+    assert "picture and sound" not in error.user_message
+
+
+def test_bad_links_name_the_problem() -> None:
+    live = classify_download_error("This video is a live stream")
+    assert "live" in live.user_message.lower()
+    network = classify_download_error("Temporary failure in name resolution")
+    assert "network" in network.user_message.lower()
+    silent = classify_download_error("The download has no audio")
+    assert "sound" in silent.user_message.lower()
+
+
+def test_partial_download_sees_ffmpeg_when_path_has_none(monkeypatch) -> None:
+    from yt_dlp.downloader.external import FFmpegFD
+
+    from clipforge.core.ffmpeg import expose_ffmpeg
+
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert FFmpegFD.available() is False
+    expose_ffmpeg()
+    assert FFmpegFD.available() is True
 
 
 def test_sub_only_is_a_clear_error() -> None:

@@ -30,10 +30,12 @@ def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
     dest = tmp_path / "out"
     summary = Pipeline(app_config).run(_request(dest, fixture))
     assert summary.clips_rendered >= 1
-    videos = sorted(path for path in dest.iterdir() if path.suffix == ".mp4")
+    folders = [path for path in dest.iterdir() if path.is_dir()]
+    assert len(folders) == 1
+    videos = sorted(path for path in folders[0].iterdir() if path.suffix == ".mp4")
     assert videos
-    assert all(path.parent == dest for path in videos)
-    assert {path.name for path in dest.iterdir() if path.is_file()} == {path.name for path in videos}
+    assert {path.name for path in dest.iterdir()} == {folders[0].name}
+    assert {path.name for path in folders[0].iterdir()} == {path.name for path in videos}
     names = {path.name for path in videos}
     assert any(name.startswith("fixturecaster_stream") and "_TikTok" in name for name in names)
     assert any("_Instagram" in name for name in names)
@@ -62,5 +64,5 @@ def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
     stamp = transcript.stat().st_mtime_ns
     Pipeline(app_config).run(_request(dest, fixture))
     assert transcript.stat().st_mtime_ns == stamp
-    again = sorted(path.name for path in dest.glob("*.mp4"))
+    again = sorted(path.name for path in dest.rglob("*.mp4"))
     assert again != [path.name for path in videos] or len(again) >= len(videos)

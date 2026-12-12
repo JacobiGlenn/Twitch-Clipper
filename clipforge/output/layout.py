@@ -31,6 +31,11 @@ def safe_token(value: str, fallback: str) -> str:
     return cleaned or fallback
 
 
+def source_folder_name(streamer: str, vod_id: str) -> str:
+    """One destination folder per source video."""
+    return f"{safe_token(streamer, 'streamer')}_stream{safe_token(vod_id, 'vod')}"
+
+
 def final_clip_name(config: AppConfig, streamer: str, vod_id: str, platform: str, index: int) -> str:
     """Name one finished clip from the YAML template."""
     label = config.output.platform_names.get(platform) or safe_token(platform, "Clip")

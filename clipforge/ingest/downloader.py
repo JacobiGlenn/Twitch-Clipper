@@ -128,9 +128,9 @@ class YtDlpDownloader:
             "skip_download": not download,
         }
         try:
-            from clipforge.core.ffmpeg import resolve_ffmpeg
+            from clipforge.core.ffmpeg import expose_ffmpeg
 
-            opts["ffmpeg_location"] = str(Path(resolve_ffmpeg()).parent)
+            opts["ffmpeg_location"] = str(Path(expose_ffmpeg()).parent)
         except Exception:
             pass
         if cookies is not None:

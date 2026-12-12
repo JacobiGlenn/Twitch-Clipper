@@ -64,6 +64,39 @@ def resolve_ffmpeg(explicit: str | None = None) -> str:
     )
 
 
+def expose_ffmpeg(explicit: str | None = None) -> str:
+    """Put the chosen ffmpeg directory on PATH.
+
+    yt-dlp's partial downloader checks PATH and ignores ffmpeg_location.
+    A Finder launch has no Homebrew directory on PATH, so a VOD section cut
+    otherwise fails even when ffmpeg-full is installed.
+    """
+    binary = resolve_ffmpeg(explicit)
+    folder = str(Path(binary).resolve().parent)
+    current = os.environ.get("PATH", "")
+    parts = current.split(os.pathsep) if current else []
+    if folder not in parts:
+        os.environ["PATH"] = folder + (os.pathsep + current if current else "")
+    _forget_bare_ffmpeg_miss()
+    return binary
+
+
+def _forget_bare_ffmpeg_miss() -> None:
+    """Drop yt-dlp's cached miss for the bare ffmpeg name.
+
+    FFmpegFD checks PATH and remembers that check. A miss recorded before
+    this directory was added would keep the partial download from starting.
+    """
+    try:
+        from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
+    except Exception:
+        return
+    for name in ("ffmpeg", "ffprobe"):
+        if FFmpegPostProcessor._version_cache.get(name) is False:
+            FFmpegPostProcessor._version_cache.pop(name, None)
+            FFmpegPostProcessor._features_cache.pop(name, None)
+
+
 def resolve_ffprobe(ffmpeg_path: str, explicit: str | None = None) -> str:
     """Return ffprobe next to the chosen ffmpeg, or on PATH."""
     if explicit and Path(explicit).is_file():

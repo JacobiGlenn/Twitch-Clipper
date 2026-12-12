@@ -95,6 +95,10 @@ class Pipeline:
         self._encoder_future = None
         self._whisper_future = None
         self._warmup_pool: ThreadPoolExecutor | None = None
+        self._destination_before: set[str] | None = None
+        self._source_folder: Path | None = None
+        self._source_before: set[str] | None = None
+        self._run_succeeded = False
 
     def _music_mix(self, request: JobRequest, cfg: AppConfig, candidate: Candidate, edl: EDL):
         """Background music for one clip. Off returns before any library scan."""
@@ -127,6 +131,10 @@ class Pipeline:
         """Execute the request. A previous job id resumes that row."""
         destination = Path(request.destination)
         destination.mkdir(parents=True, exist_ok=True)
+        self._destination_before = _listing(destination)
+        self._source_folder: Path | None = None
+        self._source_before: set[str] | None = None
+        self._run_succeeded = False
         self._cache_root = cache_dir(self.config.paths.settings_dirname)
         store = JobStore(self._cache_root / "jobs.sqlite")
         if job_id:
@@ -159,6 +167,7 @@ class Pipeline:
                 summaries.append(self._run_source(request, source, record_id, store))
             summary = summaries[-1]
             store.update(record_id, status="done", stage="done", result=summary.model_dump())
+            self._run_succeeded = True
             return summary
         except Exception as exc:
             message = exc.user_message if isinstance(exc, ClipForgeError) else "The run failed. See the log for details."
@@ -169,7 +178,7 @@ class Pipeline:
                 raise
             raise ClipForgeError(message) from exc
         finally:
-            self._clean_destination(destination)
+            self._clean_destination(destination, succeeded=self._run_succeeded)
 
     def _run_source(self, request: JobRequest, source: str, job_id: str, store: JobStore) -> RunSummary:
         started = time.monotonic()
@@ -206,6 +215,12 @@ class Pipeline:
             meta.display_name = login
         vod_id = meta.vod_id or f"local-{sha1_text(str(media_path))[:8]}"
         meta.vod_id = vod_id
+        from clipforge.output.layout import source_folder_name
+
+        folder = Path(request.destination) / source_folder_name(meta.display_name or login, vod_id)
+        if self._source_folder is None:
+            self._source_folder = folder
+            self._source_before = _listing(folder) if folder.is_dir() else set()
         run_dir = self._cache_root / "jobs" / job_id
         run_dir.mkdir(parents=True, exist_ok=True)
         if meta.url and meta.vod_id:
@@ -900,7 +915,7 @@ class Pipeline:
                 cfg,
                 metadata,
                 "",
-                destination=Path(request.destination),
+                destination=self._clip_destination(request, meta),
                 streamer=meta.display_name or meta.login,
                 vod_id=meta.vod_id or "vod",
                 index=self._platform_counts[platform],
@@ -1063,23 +1078,72 @@ class Pipeline:
             warnings.append("One clip failed and the rest kept going.")
             log_event(logger(), "clip_failed", error=type(exc).__name__)
 
-    def _clean_destination(self, destination: Path) -> None:
-        """Remove pipeline leftovers. Finished mp4 files and the user's other files stay."""
+    def _clip_destination(self, request: JobRequest, meta: VodMetadata) -> Path:
+        """Folder that receives this source video's finished mp4 files."""
+        from clipforge.output.layout import source_folder_name
+
+        if self._source_folder is not None:
+            return self._source_folder
+        return Path(request.destination) / source_folder_name(meta.display_name or meta.login, meta.vod_id or "vod")
+
+    def _clean_destination(self, destination: Path, *, succeeded: bool = True) -> None:
+        """Remove what this job created. Files that were already in the folder stay."""
         import shutil
 
         if not destination.is_dir():
             return
-        for name in ("_incoming", "_work", ".clipforge", "thumbs"):
-            path = destination / name
+        if self._destination_before is None:
+            for name in ("_incoming", "_work", ".clipforge", "thumbs"):
+                path = destination / name
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+            for path in destination.iterdir():
+                if not path.is_file():
+                    continue
+                suffix = path.suffix.lower()
+                hidden_check = path.name.startswith(".") and suffix in {".png", ".jpg", ".jpeg"}
+                partial = path.name.endswith(".part") or path.name.endswith(".ytdl") or suffix in {".part", ".ytdl"}
+                if hidden_check or partial:
+                    path.unlink(missing_ok=True)
+            return
+        before = self._destination_before
+        if before is None:
+            before = set()
+        keep = self._source_folder.name if succeeded and self._source_folder is not None else None
+        for path in list(destination.iterdir()):
+            if path.name in before:
+                continue
+            if keep is not None and path.name == keep:
+                continue
             if path.is_dir():
                 shutil.rmtree(path, ignore_errors=True)
-        for path in destination.iterdir():
-            if not path.is_file():
+            else:
+                path.unlink(missing_ok=True)
+        folder = self._source_folder
+        if folder is None or not folder.is_dir():
+            return
+        if not succeeded:
+            if folder.name not in before:
+                shutil.rmtree(folder, ignore_errors=True)
+                return
+            previous = self._source_before or set()
+            for path in list(folder.iterdir()):
+                if path.name in previous:
+                    continue
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
+            return
+        previous = self._source_before or set()
+        for path in list(folder.iterdir()):
+            if path.name in previous:
                 continue
-            suffix = path.suffix.lower()
-            hidden_check = path.name.startswith(".") and suffix in {".png", ".jpg", ".jpeg"}
-            partial = path.name.endswith(".part") or path.name.endswith(".ytdl") or suffix in {".part", ".ytdl"}
-            if hidden_check or partial:
+            if path.is_file() and path.suffix.lower() == ".mp4":
+                continue
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
                 path.unlink(missing_ok=True)
 
     def _thumb_path(self, run_dir: Path, video: Path) -> Path:
@@ -1212,6 +1276,13 @@ class Pipeline:
     def _check(self) -> None:
         if self._cancel:
             raise ClipForgeError("Cancelled.")
+
+
+def _listing(folder: Path) -> set[str]:
+    """Names already in a folder. A missing folder counts as empty."""
+    if not folder.is_dir():
+        return set()
+    return {path.name for path in folder.iterdir()}
 
 
 def _bytes_on_disk(dest: Path) -> int:

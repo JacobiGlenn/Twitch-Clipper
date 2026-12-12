@@ -48,6 +48,12 @@ def classify_download_error(message: str) -> Exception:
         return VodUnavailableError(
             "Twitch refused that VOD. It may be private, expired, or blocked. Nothing was downloaded."
         )
+    if "is live" in lower or "live stream" in lower or "currently live" in lower:
+        return VodUnavailableError("That link is a live stream. ClipForge needs a finished VOD.")
+    if any(token in lower for token in ("timed out", "timeout", "network", "connection", "name resolution", "temporary failure", "unreachable")):
+        return ClipForgeError("Could not reach Twitch. Check the network and try again.")
+    if "no audio" in lower or "audio only" in lower and "video" in lower:
+        return ClipForgeError("That link came back without sound. ClipForge needs a VOD with picture and sound.")
     if "ffmpeg is not installed" in lower or "ffmpeg not found" in lower or "ffmpeg was not found" in lower:
         return ClipForgeError(
             "ffmpeg was not found, so that link could not be cut. Install ffmpeg and try again."

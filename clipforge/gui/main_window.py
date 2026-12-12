@@ -1002,13 +1002,15 @@ def _clip_id_of(metadata_path: Path) -> int | None:
 
 
 def launch(config: AppConfig | None = None) -> None:
-    """Start the Qt application."""
+    """Start the Qt application. A second launch focuses the first window."""
     import sys
 
     from PySide6.QtWidgets import QApplication
 
     from clipforge.core.config import load_config
+    from clipforge.gui.single_instance import InstanceGuard, prepare_runtime
 
+    prepare_runtime()
     app = QApplication.instance() or QApplication(sys.argv)
     from clipforge.core.paths import purge_stale_cache
     from clipforge.gui.fonts import load_ui_fonts
@@ -1016,10 +1018,17 @@ def launch(config: AppConfig | None = None) -> None:
     from clipforge.gui.tokens import load_tokens
 
     loaded = config or load_config()
+    guard = InstanceGuard(loaded.paths.settings_dirname)
+    if not guard.acquire():
+        guard.notify_existing()
+        return
+    app.aboutToQuit.connect(guard.release)
+    app._clipforge_instance = guard  # type: ignore[attr-defined]
     purge_stale_cache(loaded.paths.settings_dirname, loaded.paths.cache_keep_s)
     load_ui_fonts()
     app.setStyleSheet(style_sheet())
     app.setWindowIcon(logo_pixmap(load_tokens().logo.icon_px))
     window = MainWindow(loaded)
+    guard.bind_window(window)
     window.show()
     app.exec()

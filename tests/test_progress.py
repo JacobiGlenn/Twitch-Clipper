@@ -1,10 +1,10 @@
-"""Overall progress stays monotonic and the ETA does not count up without cause."""
+"""Overall progress stays monotonic and the ETA counts down honestly."""
 
 from __future__ import annotations
 
 from clipforge.core.config import load_config
 from clipforge.core.events import ProgressEvent
-from clipforge.core.progress import ProgressTracker, format_eta_range
+from clipforge.core.progress import ProgressTracker, format_eta_label, format_eta_range
 from clipforge.gui.job_view import JobView
 
 
@@ -15,9 +15,12 @@ def _tracker() -> ProgressTracker:
 def test_stage_weights_live_in_yaml() -> None:
     config = load_config()
     weights = config.progress.stage_weights
+    priors = config.progress.stage_prior_s
     assert weights.ingest > 0
     assert weights.signals > 0
     assert weights.render > 0
+    assert weights.ingest + weights.signals > weights.render
+    assert priors.ingest > priors.select
     assert {step.key for step in config.progress.ui_steps} == {"ingest", "analyze", "pick", "render"}
 
 
@@ -80,6 +83,76 @@ def test_eta_uses_smoothed_throughput_and_does_not_jump_up_when_progress_moves()
     assert etas[-1] < etas[0]
 
 
+def test_fast_open_does_not_claim_under_a_minute_for_a_long_run() -> None:
+    """A quick ingest must not lock the ETA at a false small number."""
+    tracker = ProgressTracker(load_config().progress, clock=lambda: 0.0)
+    now = 0.0
+    for fraction in (0.2, 0.5, 0.8, 1.0):
+        now += 2.0
+        snap = tracker.note("ingest", fraction, now=now)
+    assert snap.eta_seconds is not None
+    assert snap.eta_seconds > 60
+    assert snap.eta_label is not None
+    assert snap.eta_label.startswith("about ")
+    assert "min" in snap.eta_label
+    assert "less than a minute" not in snap.eta_label
+    later = tracker.note("signals", 0.15, now=now + 40.0)
+    assert later.eta_seconds is not None
+    assert later.eta_seconds > 60
+    assert later.eta_label is not None
+    assert later.eta_label.startswith("about ")
+
+
+def test_displayed_minutes_only_count_down() -> None:
+    tracker = ProgressTracker(load_config().progress, clock=lambda: 0.0)
+    labels: list[str] = []
+    now = 0.0
+    sequence = [
+        ("ingest", 0.4),
+        ("ingest", 0.8),
+        ("ingest", 1.0),
+        ("signals", 0.3),
+        ("signals", 0.7),
+        ("signals", 1.0),
+        ("select", 1.0),
+        ("edit", 0.5),
+        ("edit", 1.0),
+        ("render", 0.4),
+        ("render", 0.8),
+    ]
+    shown = None
+    for stage, fraction in sequence:
+        now += 12.0
+        snap = tracker.note(stage, fraction, now=now)
+        if not snap.eta_label:
+            continue
+        labels.append(snap.eta_label)
+        if snap.eta_label.startswith("about "):
+            minutes = int(snap.eta_label.split()[1])
+            if shown is not None:
+                assert minutes <= shown
+            shown = minutes
+        else:
+            assert snap.eta_label == "finishing up"
+    assert labels
+    assert any(label.startswith("about ") for label in labels)
+
+
+def test_finishing_up_instead_of_a_false_small_number() -> None:
+    tracker = ProgressTracker(load_config().progress, clock=lambda: 0.0)
+    now = 0.0
+    for stage, fraction in (
+        ("ingest", 1.0),
+        ("signals", 1.0),
+        ("select", 1.0),
+        ("edit", 1.0),
+        ("render", 0.92),
+    ):
+        now += 20.0
+        snap = tracker.note(stage, fraction, now=now)
+    assert snap.eta_label == "finishing up"
+
+
 def test_stalled_progress_does_not_use_elapsed_over_tiny_fraction() -> None:
     tracker = ProgressTracker(load_config().progress, clock=lambda: 0.0)
     now = 0.0
@@ -96,9 +169,10 @@ def test_stalled_progress_does_not_use_elapsed_over_tiny_fraction() -> None:
 
 
 def test_eta_range_language() -> None:
-    assert format_eta_range(20, 0.35) == "less than a minute"
-    assert "minute" in format_eta_range(70, 0.2)
-    assert format_eta_range(150, 0.2) == "a few minutes"
+    assert format_eta_label(20, 50) == "finishing up"
+    assert format_eta_label(70, 50) == "about 2 min"
+    assert format_eta_label(150, 50) == "about 3 min"
+    assert format_eta_range(150, 0.2) == "about 3 min"
 
 
 def test_job_view_bar_and_checklist_follow_events() -> None:
@@ -115,7 +189,7 @@ def test_job_view_bar_and_checklist_follow_events() -> None:
             message="Downloading",
             fraction=0.5,
             overall=0.11,
-            eta_label="a few minutes",
+            eta_label="about 4 min",
             payload={"ui_step": "ingest", "ui_status": {"ingest": "current", "analyze": "pending", "pick": "pending", "render": "pending"}},
         )
     )
@@ -124,7 +198,7 @@ def test_job_view_bar_and_checklist_follow_events() -> None:
     assert "Get the video" in view.checklist.text()
     assert "now" in view.checklist.text()
     view.set_elapsed(12)
-    assert "a few minutes" in view.elapsed.text()
+    assert "about 4 min" in view.elapsed.text()
     view.add_event(
         ProgressEvent(
             job_id="job",

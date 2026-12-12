@@ -49,15 +49,15 @@ def test_working_running_leads_with_stage_bar_and_eta(app_config) -> None:
     assert view.eta.isHidden()
     view.add_event(
         _event(
-            eta_label="a few minutes",
+            eta_label="about 4 min",
             payload={"ui_step": "ingest", "ui_status": {"ingest": "current", "analyze": "pending", "pick": "pending", "render": "pending"}},
         )
     )
     view.set_elapsed(18)
     assert view.stage.text() == "Get the video"
     assert view.bar.value() == 100
-    assert "a few minutes" in view.elapsed.text()
-    assert "a few minutes" in view.eta.text()
+    assert "about 4 min" in view.elapsed.text()
+    assert "about 4 min" in view.eta.text()
     assert view.cancel_button.isEnabled() is True
     assert view.library_button.isHidden()
     assert view.review_button.isHidden()

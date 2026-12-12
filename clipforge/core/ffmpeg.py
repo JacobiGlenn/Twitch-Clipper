@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -20,7 +21,26 @@ _EXTRA_FFMPEG = (
 )
 
 
+def _is_this_app(path: str) -> bool:
+    """True when a candidate is the frozen ClipForge executable."""
+    try:
+        return Path(path).resolve() == Path(sys.executable).resolve()
+    except OSError:
+        return False
+
+
+def child_env() -> dict[str, str] | None:
+    """Environment for a helper started by a frozen app. ffmpeg is a different binary."""
+    if not getattr(sys, "frozen", False):
+        return None
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def _has_filter(binary: str, name: str) -> bool:
+    if _is_this_app(binary):
+        return False
     try:
         proc = subprocess.run(
             [binary, "-hide_banner", "-filters"],
@@ -28,6 +48,7 @@ def _has_filter(binary: str, name: str) -> bool:
             text=True,
             timeout=20,
             check=False,
+            env=child_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -56,6 +77,8 @@ def resolve_ffmpeg(explicit: str | None = None) -> str:
         if not candidate or candidate in seen:
             continue
         seen.add(candidate)
+        if _is_this_app(candidate):
+            continue
         if Path(candidate).is_file() and _has_filter(candidate, "ass"):
             return candidate
     raise MissingToolError(
@@ -137,6 +160,7 @@ def run_ffmpeg(config: AppConfig, args: list[str], *, timeout: float | None = No
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        env=child_env(),
     )
     with _running_lock:
         _running.append(proc)
@@ -165,6 +189,7 @@ def run_ffmpeg_bytes(config: AppConfig, args: list[str], *, timeout: float | Non
         [binary, "-y", "-hide_banner", *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=child_env(),
     )
     with _running_lock:
         _running.append(proc)
@@ -196,6 +221,7 @@ def run_ffprobe(config: AppConfig, args: list[str]) -> subprocess.CompletedProce
         text=True,
         timeout=120,
         check=False,
+        env=child_env(),
     )
     if proc.returncode != 0:
         tail = (proc.stderr or "").strip()[-1500:]
@@ -218,6 +244,7 @@ def encoder_names(config: AppConfig) -> set[str]:
         text=True,
         timeout=20,
         check=False,
+        env=child_env(),
     )
     names: set[str] = set()
     for line in proc.stdout.splitlines():

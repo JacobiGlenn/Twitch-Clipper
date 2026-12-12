@@ -5,6 +5,9 @@ from __future__ import annotations
 
 def main() -> None:
     """Open the ClipForge window."""
+    from clipforge.gui.single_instance import prepare_runtime
+
+    prepare_runtime()
     try:
         import faster_whisper  # noqa: F401  # pulled into the double-click app
     except ImportError:

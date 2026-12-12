@@ -355,10 +355,15 @@ class MainWindow(QMainWindow):
 
     def _build_job(self) -> None:
         self.job_view = JobView(self.config)
+        self._last_request: JobRequest | None = None
         self.job_view.cancel_button.clicked.connect(self._cancel)
         self.job_view.back.connect(self._back_home)
+        self.job_view.go_create.connect(self._back_home)
         self.job_view.open_folder.connect(self._open_destination)
         self.job_view.open_review.connect(self._show_review)
+        self.job_view.open_library.connect(self._show_library)
+        self.job_view.retry.connect(self._retry)
+        self.job_view.open_log.connect(self._open_log)
         self.job_page = self._scroll(self.job_view)
         self.stack.addWidget(self.job_page)
 
@@ -502,13 +507,18 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.job_page)
             return
         if key == "library":
-            if self.destination is not None:
-                self.library.set_destination(self.destination)
-            else:
-                self.library.reload()
-            self.stack.setCurrentWidget(self.library_page)
+            self._show_library()
             return
         self._back_home()
+
+    def _show_library(self) -> None:
+        """Open the Library tab from Working or the tab bar."""
+        self.shell.tabs.select("library")
+        if self.destination is not None:
+            self.library.set_destination(self.destination)
+        else:
+            self.library.reload()
+        self.stack.setCurrentWidget(self.library_page)
 
     def _back_home(self) -> None:
         if hasattr(self, "_preview_token"):
@@ -682,11 +692,49 @@ class MainWindow(QMainWindow):
         save_settings(self.config, settings)
         self._first_run = False
         self._refresh_first_run()
+        self._last_request = request
         self._thread = _RunThread(self.config, request)
         self._thread.event.connect(self._on_event)
         self._thread.failed.connect(self._failed)
         self._thread.finished_ok.connect(self._done)
         self._thread.start()
+
+    def _retry(self) -> None:
+        """Start the last request again from Working."""
+        if self._last_request is None:
+            self._back_home()
+            return
+        if self._thread is not None and self._thread.isRunning():
+            return
+        request = self._last_request
+        self.results.clear()
+        self.results.set_empty_text("Looking through the video. Clips will appear here as they are ready.")
+        self.job_view.reset()
+        self._started = time.monotonic()
+        self._clock.start()
+        self.watch.show()
+        self.cancel_home.show()
+        self.shell.tabs.select("working")
+        self.stack.setCurrentWidget(self.job_page)
+        self.start.setEnabled(False)
+        self.test_one.setEnabled(False)
+        self._thread = _RunThread(self.config, request)
+        self._thread.event.connect(self._on_event)
+        self._thread.failed.connect(self._failed)
+        self._thread.finished_ok.connect(self._done)
+        self._thread.start()
+
+    def _log_path(self) -> str:
+        from clipforge.core.paths import cache_dir
+
+        return str(cache_dir(self.config.paths.settings_dirname) / "clipforge.log")
+
+    def _open_log(self) -> None:
+        """Reveal the run log. Failed jobs stay on Working and point here."""
+        import subprocess
+
+        path = self._log_path()
+        subprocess.run(["open", "-R", path], check=False)
 
     def _on_event(self, event: object) -> None:
         if isinstance(event, ProgressEvent):
@@ -705,8 +753,7 @@ class MainWindow(QMainWindow):
         self.job_view.set_elapsed(elapsed)
 
     def _cancel(self) -> None:
-        self.job_view.stage.setText("Stopping")
-        self.job_view.cancel_button.setEnabled(False)
+        self.job_view.mark_cancelling()
         self.cancel_home.setEnabled(False)
         if self._thread is not None:
             self._thread.cancel()
@@ -728,7 +775,7 @@ class MainWindow(QMainWindow):
             self.shell.tabs.select("working")
             self.stack.setCurrentWidget(self.job_page)
             return
-        self.job_view.mark_failed(message)
+        self.job_view.mark_failed(message, log_path=self._log_path())
         self._show_error(message)
         self.shell.tabs.select("working")
         self.stack.setCurrentWidget(self.job_page)
@@ -770,15 +817,6 @@ class MainWindow(QMainWindow):
     def _done(self, _source: str) -> None:
         self._clock.stop()
         elapsed = time.monotonic() - self._started
-        self.job_view.mark_done()
-        self.job_view.detail.setText("The clips are in ClipForge Videos.")
-        if self.destination is not None:
-            self.library.set_destination(self.destination)
-        self.job_view.set_elapsed(elapsed)
-        self.job_view.cancel_button.setEnabled(False)
-        self.cancel_home.hide()
-        self.cancel_home.setEnabled(True)
-        self._refresh_start()
         if self.destination is not None:
             run = self._latest_run_dir()
             self.review.load_folder(run or self.destination)
@@ -786,12 +824,20 @@ class MainWindow(QMainWindow):
             if self.results.count() == 0:
                 for card in cards_from_folder(self.destination, self.config):
                     self.results.upsert(card)
+            self.library.set_destination(self.destination)
+        self.job_view.mark_done(clip_count=self.results.count())
+        self.job_view.set_elapsed(elapsed)
+        self.job_view.cancel_button.setEnabled(False)
+        self.cancel_home.hide()
+        self.cancel_home.setEnabled(True)
+        self._refresh_start()
         if self.results.count() == 0:
             self.results.set_empty_text("No clips cleared the score this time. Try Advanced and raise how many clips, or pick another video.")
         if self.overview.clips():
             self.stack.setCurrentWidget(self.overview_page)
         else:
-            self.stack.setCurrentWidget(self.home_page)
+            self.shell.tabs.select("working")
+            self.stack.setCurrentWidget(self.job_page)
 
     def _download_library_item(self, video: str) -> None:
         """Copy one library clip to a folder the user picks."""

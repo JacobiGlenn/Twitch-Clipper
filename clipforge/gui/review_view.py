@@ -9,12 +9,14 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (
 from clipforge.core.config import AppConfig
 from clipforge.core.models import ClipEdit, ClipMetadata, WordToken
 from clipforge.edit.captions import default_caption_placement, default_hook_placement
+from clipforge.gui.feedback_panel import FeedbackPanel
 from clipforge.gui.music_panel import MusicPanel
 from clipforge.gui.player import PreviewPlayer
 
@@ -68,7 +71,9 @@ class ReviewView(QWidget):
         self.list.setMinimumWidth(200)
         self.list.setMaximumWidth(260)
         self.player = PreviewPlayer(config)
-        inspector = QVBoxLayout()
+        inspector_host = QWidget()
+        inspector = QVBoxLayout(inspector_host)
+        inspector.setContentsMargins(0, 0, 0, 0)
         inspector.setSpacing(8)
         self.status = QLabel("Pick a clip.")
         self.status.setObjectName("hint")
@@ -118,10 +123,18 @@ class ReviewView(QWidget):
         self.music = MusicPanel()
         inspector.addWidget(self.music)
         inspector.addWidget(hint)
+        self.feedback = FeedbackPanel(config)
+        inspector.addWidget(self.feedback)
         inspector.addStretch(1)
+        inspector_scroll = QScrollArea()
+        inspector_scroll.setWidgetResizable(True)
+        inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inspector_scroll.setWidget(inspector_host)
+        inspector_scroll.setMinimumWidth(250)
+        inspector_scroll.setMaximumWidth(320)
         body.addWidget(self.list)
         body.addWidget(self.player, 1)
-        body.addLayout(inspector)
+        body.addWidget(inspector_scroll)
         layout.addLayout(header)
         layout.addLayout(body, 1)
         self.list.currentItemChanged.connect(self._open_item)
@@ -269,6 +282,7 @@ class ReviewView(QWidget):
         if edit.source_audio_level is not None:
             self.music.source_level.setValue(int(round(edit.source_audio_level * 100)))
         self.music.show_credit(metadata.music_attribution or "")
+        self.feedback.load_clip(metadata, path)
 
     def _sync_caption_text(self, seconds: float) -> None:
         words = [word.text for word in self._dirty_words if word.start <= seconds <= word.end + self.config.captions.hold_gap_s]

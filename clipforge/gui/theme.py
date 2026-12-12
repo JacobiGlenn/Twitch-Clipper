@@ -83,6 +83,26 @@ def style_sheet() -> str:
     }
     QPushButton#textButton:hover, QPushButton#chooseDestination:hover { color: #ffffff; }
     QPushButton#textButton:checked { color: #ff5c2a; }
+    QPushButton#starButton {
+        background: transparent;
+        color: #d9d3c7;
+        border: none;
+        font-size: 20px;
+        padding: 0;
+    }
+    QPushButton#starButton:checked { color: #ff5c2a; }
+    QPushButton#tagButton {
+        background: #1e1c19;
+        color: #d9d3c7;
+        border: 1px solid #3a362f;
+        border-radius: 10px;
+        padding: 4px 8px;
+        font-size: 13px;
+    }
+    QPushButton#tagButton:checked {
+        border-color: #ff5c2a;
+        color: #ff5c2a;
+    }
     QScrollArea { border: none; background: transparent; }
     QCheckBox { background: transparent; spacing: 8px; }
     QProgressBar {
@@ -92,6 +112,16 @@ def style_sheet() -> str:
         max-height: 8px;
     }
     QProgressBar::chunk { background: #ff5c2a; border-radius: 6px; }
+    QFrame#clipTile {
+        background: #1e1c19;
+        border: 1px solid #3a362f;
+        border-radius: 12px;
+    }
+    QFrame#clipTile[selected="true"] { border-color: #ff5c2a; }
+    QLabel#clipThumb { background: #0d0c0b; border-radius: 8px; color: #a39e93; }
+    QLabel#clipScore { font-weight: 600; font-size: 16px; }
+    QLabel#clipBadges { color: #d9d3c7; font-size: 13px; }
+    QLineEdit#hookEdit { font-weight: 600; padding: 6px 8px; }
     QLabel#dropZone {
         background: #1e1c19;
         color: #a39e93;

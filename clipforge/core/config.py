@@ -18,6 +18,27 @@ class _Strict(BaseModel):
 
 class PathsConfig(_Strict):
     settings_dirname: str
+    feedback_dirname: str = "feedback"
+    feedback_record_template: str = "{clip_key}.json"
+    feedback_index_filename: str = "index.json"
+    feedback_review_filename: str = "review.json"
+
+
+class FeedbackConfig(_Strict):
+    """Rating controls and the two-week review window. Numbers live in YAML."""
+
+    review_days: int = 14
+    report_days: int = 14
+    min_rating: int = 1
+    max_rating: int = 5
+    notes_save_ms: int = 400
+    tags: list[str] = [
+        "great moment",
+        "bad cut",
+        "bad captions",
+        "boring",
+        "missing context",
+    ]
 
 
 class DiskConfig(_Strict):
@@ -220,6 +241,22 @@ class EditorConfig(_Strict):
     scale_handle_px: int
     word_min_px: int
     playhead_width_px: int
+
+
+class OverviewConfig(_Strict):
+    """Video overview screen. Sizes, trash time, and labels live in YAML."""
+
+    trash_dirname: str
+    trash_keep_s: float
+    day_s: float
+    hour_s: float
+    card_width: int
+    thumb_width: int
+    thumb_height: int
+    grid_gap: int
+    score_decimals: int
+    preview_caption_words: int
+    platform_labels: dict[str, str]
 
 
 class SensitiveConfig(_Strict):
@@ -495,6 +532,7 @@ class AppConfig(_Strict):
     version: int
     sample_rate_hz: float
     paths: PathsConfig
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
     disk: DiskConfig
     tools: ToolConfig
     twitch: TwitchConfig
@@ -509,6 +547,7 @@ class AppConfig(_Strict):
     captions: CaptionsConfig
     hook: HookConfig
     editor: EditorConfig
+    overview: OverviewConfig
     sensitive: SensitiveConfig
     outro: OutroConfig
     encode: EncodeConfig

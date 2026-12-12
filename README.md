@@ -32,12 +32,15 @@ Double-click **ClipForge** on the Desktop. Paste a Twitch link in the box in the
 
 `clipforge gui` opens the same window from a terminal.
 
+In the clip editor, stars, tags, and a short note save immediately to the ClipForge app folder (`.clipforge/feedback` under your home directory unless `CLIPFORGE_HOME` is set). The destination folder stays for videos. **Review ratings** on the home screen, or `clipforge feedback report`, summarizes the last two weeks. After 14 days the home screen asks you to review that log.
+
 ## Command line
 
 ```bash
 clipforge --help
 clipforge doctor
 clipforge run ./video.mp4 --dest ~/Clips --streamer yourlogin --mode local_analysis --transcript ./transcript.json --chat ./chat.json
+clipforge feedback report
 ```
 
 Modes are `smart_skim` (default), `full_download`, and `local_analysis`. Platforms default to all three. `--llm off` is the default; heuristics score every moment. A cookies file is only for VODs your own account can already watch. Subscriber-only, private, and expired VODs fail with a short message.

@@ -3,6 +3,23 @@ sample_rate_hz: 10
 
 paths:
   settings_dirname: ".clipforge"
+  feedback_dirname: "feedback"
+  feedback_record_template: "{clip_key}.json"
+  feedback_index_filename: "index.json"
+  feedback_review_filename: "review.json"
+
+feedback:
+  review_days: 14
+  report_days: 14
+  min_rating: 1
+  max_rating: 5
+  notes_save_ms: 400
+  tags:
+    - great moment
+    - bad cut
+    - bad captions
+    - boring
+    - missing context
 
 disk:
   safety_margin_fraction: 0.15

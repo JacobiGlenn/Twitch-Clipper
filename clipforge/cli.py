@@ -131,8 +131,10 @@ def feedback_report(
 @app.command("gui")
 def gui() -> None:
     """Open the desktop window."""
+    from clipforge.gui.single_instance import prepare_runtime
     from clipforge.gui.app import launch
 
+    prepare_runtime()
     launch()
 
 

@@ -24,6 +24,10 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
         font-size: {ty.body}px;
     }}
     QLabel {{ background: transparent; }}
+    QWidget#logoMark {{
+        background: transparent;
+        border: none;
+    }}
     QLabel#eyebrow {{
         color: {c.text_muted};
         font-size: {ty.eyebrow}px;

@@ -350,6 +350,17 @@ class ProgressStageWeights(_Strict):
     output: float
 
 
+class ProgressStagePriors(_Strict):
+    """Typical wall time for each stage, used until that stage has its own measurement."""
+
+    ingest: float
+    signals: float
+    select: float
+    edit: float
+    render: float
+    output: float
+
+
 class ProgressUiStep(_Strict):
     key: str
     label: str
@@ -364,6 +375,10 @@ class ProgressEtaConfig(_Strict):
     stall_rise: float
     range_slack: float
     watch_interval_s: float
+    finishing_below_s: float = 50
+    finish_progress: float = 0.92
+    stage_min_fraction: float = 0.08
+    stage_blend: float = 0.55
 
 
 class ProgressIngestParts(_Strict):
@@ -377,6 +392,7 @@ class ProgressConfig(_Strict):
     """Stage weights and ETA smoothing. Numbers live in YAML."""
 
     stage_weights: ProgressStageWeights
+    stage_prior_s: ProgressStagePriors
     ui_steps: list[ProgressUiStep]
     eta: ProgressEtaConfig
     ingest_parts: ProgressIngestParts

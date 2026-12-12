@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QLabel
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QWidget
 
 from clipforge.core.paths import assets_dir
 from clipforge.gui.tokens import load_tokens
@@ -26,35 +26,50 @@ def logo_font(pixel_size: int) -> QFont:
 
 
 def render_logo(size: int) -> QImage:
-    """Draw the orange circle and the word Clip, centered, at `size` pixels."""
+    """Draw only the orange circle and the word Clip on a transparent canvas."""
     tokens = load_tokens()
-    image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    image = QImage(size, size, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(tokens.color.accent))
-    inset = max(1, round(size * 0.02))
-    painter.drawEllipse(inset, inset, size - inset * 2, size - inset * 2)
+    fill = max(0.5, min(1.0, float(tokens.logo.fill_ratio)))
+    diameter = max(1.0, size * fill)
+    origin = (size - diameter) / 2.0
+    painter.drawEllipse(QRectF(origin, origin, diameter, diameter))
     word = tokens.logo.word
-    font_px = max(8, round(size * 0.42))
+    font_px = max(8, round(diameter * 0.42))
     font = logo_font(font_px)
     metrics = QFontMetrics(font)
-    while font_px > 8 and metrics.horizontalAdvance(word) > size * 0.72:
+    while font_px > 8 and metrics.horizontalAdvance(word) > diameter * 0.78:
         font_px -= 1
         font.setPixelSize(font_px)
         metrics = QFontMetrics(font)
     painter.setFont(font)
     painter.setPen(QColor("#000000"))
-    painter.drawText(QRectF(0, 0, size, size), int(Qt.AlignmentFlag.AlignCenter), word)
+    painter.drawText(QRectF(origin, origin, diameter, diameter), int(Qt.AlignmentFlag.AlignCenter), word)
     painter.end()
     return image
 
 
 def logo_pixmap(size: int) -> QPixmap:
-    """Pixmap of the Clip mark."""
-    return QPixmap.fromImage(render_logo(size))
+    """Pixmap of the Clip mark with a transparent canvas."""
+    pixmap = QPixmap.fromImage(render_logo(size))
+    pixmap.setDevicePixelRatio(1.0)
+    return pixmap
+
+
+def logo_icon(size: int | None = None) -> QIcon:
+    """Window and Dock icon built from the transparent circle."""
+    tokens = load_tokens()
+    edge = size or tokens.logo.icon_px
+    icon = QIcon()
+    for item in (16, 32, 64, 128, 256, 512, edge):
+        icon.addPixmap(logo_pixmap(item))
+    return icon
 
 
 def write_logo_png(path: Path, size: int) -> Path:
@@ -69,18 +84,29 @@ def brand_dir() -> Path:
     return assets_dir() / "brand"
 
 
-class LogoMark(QLabel):
-    """In-app Clip mark."""
+class LogoMark(QWidget):
+    """In-app Clip mark. Painted so macOS cannot put a plate behind a label pixmap."""
 
     def __init__(self, size: int | None = None) -> None:
         super().__init__()
         tokens = load_tokens()
         edge = size or tokens.logo.header_px
+        self._edge = edge
         self.setObjectName("logoMark")
         self.setFixedSize(edge, edge)
-        self.setPixmap(logo_pixmap(edge))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
         self.setAccessibleName("ClipForge")
         self.setToolTip("ClipForge")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawImage(self.rect(), render_logo(self._edge * max(1, int(self.devicePixelRatio()))))
+        painter.end()
 
 
 def write_app_icon() -> Path:
@@ -112,4 +138,3 @@ if __name__ == "__main__":
 
     QApplication.instance() or QApplication([])
     write_app_icon()
-

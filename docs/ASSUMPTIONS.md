@@ -33,7 +33,8 @@ Defaults chosen so the build could proceed. Change them in `config/` rather than
 - Multiple local files in one job run one after another, each in its own output folder.
 - `audio_track` is 1-based. Track 1 is the first audio stream.
 - Render parallelism is `min(4, cpu_count // 2)` when `jobs.parallel_renders` is 0, and at least 1.
-- Overall progress is a YAML-weighted blend of stage fractions (`progress.stage_weights`). The ETA is an EMA of throughput, hidden until `progress.eta` has enough signal, and shown as a range such as "a few minutes". Download progress watches bytes on disk from the pipeline so the ingest module can keep its own rewrite.
+- Overall progress is a YAML-weighted blend of stage fractions (`progress.stage_weights`). Stage weights and `progress.stage_prior_s` follow typical wall time, so a fast opening stage does not claim the run is almost done. The ETA uses measured time per stage and throughput, shows `about N min` that only counts down, and says `finishing up` instead of a false small number. Download progress watches bytes on disk from the pipeline so the ingest module can keep its own rewrite.
+- The desktop window is a single instance. A frozen multiprocessing child calls `freeze_support` and exits. A second Finder or Desktop launch focuses the existing window. Helper processes must not be the ClipForge executable; ffmpeg is a separate binary.
 - Tests force `encode.video_encoder: libx264` and `encode.preset: ultrafast`. The default config leaves encoder detection on `auto`.
 
 ## VERIFY (checked while building, 2026-12-11)

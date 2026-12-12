@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from clipforge.core.library import list_library, rename_item
 from clipforge.core.models import ClipMetadata
-from clipforge.gui.logo import logo_font, render_logo
+from clipforge.gui.logo import LogoMark, logo_font, logo_icon, render_logo
 from clipforge.gui.main_window import MainWindow
 from clipforge.gui.tokens import contrast_ratio, load_tokens
 from clipforge.gui.widgets import download_button, keep_button
@@ -68,6 +68,44 @@ def test_logo_uses_times_or_fallback() -> None:
     image = render_logo(64)
     assert image.width() == 64
     assert not image.isNull()
+
+
+def test_logo_is_only_the_orange_circle() -> None:
+    _app()
+    tokens = load_tokens()
+    size = 128
+    image = render_logo(size)
+    assert image.pixelColor(0, 0).alpha() == 0
+    assert image.pixelColor(size - 1, 0).alpha() == 0
+    assert image.pixelColor(0, size - 1).alpha() == 0
+    assert image.pixelColor(size - 1, size - 1).alpha() == 0
+    center = image.pixelColor(size // 2, size // 2)
+    assert center.alpha() == 255
+    assert center.red() > 200
+    opaque = []
+    grey = 0
+    for y in range(size):
+        for x in range(size):
+            color = image.pixelColor(x, y)
+            if color.alpha() < 16:
+                continue
+            opaque.append((x, y))
+            if abs(color.red() - color.green()) < 18 and abs(color.green() - color.blue()) < 18 and color.red() > 80:
+                grey += 1
+    assert grey == 0
+    xs = [x for x, _y in opaque]
+    ys = [y for _x, y in opaque]
+    width = max(xs) - min(xs) + 1
+    height = max(ys) - min(ys) + 1
+    assert 0.84 * size <= width <= 0.96 * size
+    assert 0.84 * size <= height <= 0.96 * size
+    assert abs(tokens.logo.fill_ratio - 0.90) < 1e-6
+    mark = LogoMark()
+    grab = mark.grab().toImage()
+    assert grab.pixelColor(0, 0).alpha() == 0
+    icon = logo_icon(64)
+    pix = icon.pixmap(64, 64).toImage()
+    assert pix.pixelColor(0, 0).alpha() == 0
 
 
 def test_tabs_switch_create_working_library(tmp_path, app_config) -> None:

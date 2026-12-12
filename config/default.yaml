@@ -313,12 +313,19 @@ jobs:
 
 progress:
   stage_weights:
-    ingest: 0.22
-    signals: 0.28
-    select: 0.10
-    edit: 0.08
-    render: 0.28
-    output: 0.04
+    ingest: 0.36
+    signals: 0.26
+    select: 0.06
+    edit: 0.12
+    render: 0.18
+    output: 0.02
+  stage_prior_s:
+    ingest: 110
+    signals: 80
+    select: 18
+    edit: 36
+    render: 50
+    output: 6
   ui_steps:
     - key: ingest
       label: Get the video
@@ -340,6 +347,10 @@ progress:
     stall_rise: 1.0
     range_slack: 0.35
     watch_interval_s: 0.4
+    finishing_below_s: 50
+    finish_progress: 0.92
+    stage_min_fraction: 0.08
+    stage_blend: 0.55
   ingest_parts:
     meta: 0.12
     download: 0.72

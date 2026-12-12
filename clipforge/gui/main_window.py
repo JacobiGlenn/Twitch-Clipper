@@ -42,7 +42,7 @@ from clipforge.gui.fonts import load_ui_fonts
 from clipforge.gui.about_dialog import AboutDialog
 from clipforge.gui.job_view import JobView
 from clipforge.gui.library_view import LibraryView
-from clipforge.gui.logo import logo_pixmap
+from clipforge.gui.logo import logo_icon
 from clipforge.gui.options_panel import OptionsPanel
 from clipforge.gui.overview_view import OverviewView
 from clipforge.gui.results_grid import ResultsGrid
@@ -119,7 +119,7 @@ class MainWindow(QMainWindow):
         )
         load_ui_fonts()
         self.setStyleSheet(style_sheet())
-        self.setWindowIcon(logo_pixmap(load_tokens().logo.header_px * 2))
+        self.setWindowIcon(logo_icon())
         self.destination: Path | None = None
         self.file_paths: list[str] = []
         self._thread: _RunThread | None = None
@@ -1002,24 +1002,33 @@ def _clip_id_of(metadata_path: Path) -> int | None:
 
 
 def launch(config: AppConfig | None = None) -> None:
-    """Start the Qt application."""
+    """Start the Qt application. A second launch focuses the first window."""
     import sys
 
     from PySide6.QtWidgets import QApplication
 
     from clipforge.core.config import load_config
+    from clipforge.gui.single_instance import InstanceGuard, prepare_runtime
 
+    prepare_runtime()
     app = QApplication.instance() or QApplication(sys.argv)
     from clipforge.core.paths import purge_stale_cache
     from clipforge.gui.fonts import load_ui_fonts
-    from clipforge.gui.logo import logo_pixmap
+    from clipforge.gui.logo import logo_icon
     from clipforge.gui.tokens import load_tokens
 
     loaded = config or load_config()
+    guard = InstanceGuard(loaded.paths.settings_dirname)
+    if not guard.acquire():
+        guard.notify_existing()
+        return
+    app.aboutToQuit.connect(guard.release)
+    app._clipforge_instance = guard  # type: ignore[attr-defined]
     purge_stale_cache(loaded.paths.settings_dirname, loaded.paths.cache_keep_s)
     load_ui_fonts()
     app.setStyleSheet(style_sheet())
-    app.setWindowIcon(logo_pixmap(load_tokens().logo.icon_px))
+    app.setWindowIcon(logo_icon())
     window = MainWindow(loaded)
+    guard.bind_window(window)
     window.show()
     app.exec()

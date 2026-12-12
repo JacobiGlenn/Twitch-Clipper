@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from clipforge.core.config import AppConfig, CaptionStyle, PlatformPreset
-from clipforge.core.models import WordToken
+from clipforge.core.models import TextPlacement, WordToken
 from clipforge.core.paths import assets_dir
 from clipforge.core.util import ass_escape, ass_timestamp, srt_timestamp
 
@@ -57,6 +57,24 @@ def write_srt(chunks: list[list[WordToken]], dest: Path) -> Path:
     return dest
 
 
+def default_caption_placement(config: AppConfig) -> TextPlacement:
+    """Placement used when a clip has no editor override."""
+    return TextPlacement(
+        y_fraction=config.captions.y_fraction,
+        scale=config.captions.scale,
+        x_fraction=config.captions.x_fraction,
+    )
+
+
+def default_hook_placement(config: AppConfig) -> TextPlacement:
+    """Hook placement used when a clip has no editor override."""
+    return TextPlacement(
+        y_fraction=config.hook.y_fraction,
+        scale=config.hook.scale,
+        x_fraction=config.hook.x_fraction,
+    )
+
+
 def write_ass(
     chunks: list[list[WordToken]],
     dest: Path,
@@ -64,13 +82,18 @@ def write_ass(
     preset: PlatformPreset,
     config: AppConfig,
     hook: str,
+    caption: TextPlacement | None = None,
+    hook_place: TextPlacement | None = None,
 ) -> Path:
     """Burn-ready ASS with a colour change on the active word and a hook at the top."""
     width = config.encode.width
     height = config.encode.height
-    y = int(height * config.captions.y_fraction)
-    x = width // 2
-    header = _header(style, preset, config)
+    caption_place = caption or default_caption_placement(config)
+    hook_place = hook_place or default_hook_placement(config)
+    y = int(height * caption_place.y_fraction)
+    x = int(width * caption_place.x_fraction)
+    cap_scale = max(1, int(round(caption_place.scale * 100)))
+    header = _header(style, preset, config, caption_place, hook_place)
     events = [header]
     for index, chunk in enumerate(chunks):
         following = chunks[index + 1][0].start if index + 1 < len(chunks) else chunk[-1].end
@@ -84,22 +107,26 @@ def write_ass(
             end = max(end, active.end)
             text = _chunk_text(chunk, active, style)
             events.append(
-                "Dialogue: 0,{start},{end},{style},,0,0,0,,{{\\an5\\pos({x},{y})}}{text}".format(
+                "Dialogue: 0,{start},{end},{style},,0,0,0,,{{\\an5\\pos({x},{y})\\fscx{scale}\\fscy{scale}}}{text}".format(
                     start=ass_timestamp(active.start),
                     end=ass_timestamp(end),
                     style=style.font,
                     x=x,
                     y=y,
+                    scale=cap_scale,
                     text=text,
                 )
             )
-    hook_y = preset.safe_top + 80
+    hook_y = int(height * hook_place.y_fraction)
+    hook_x = int(width * hook_place.x_fraction)
+    hook_scale = max(1, int(round(hook_place.scale * 100)))
     events.append(
-        "Dialogue: 1,{start},{end},Hook,,0,0,0,,{{\\an8\\pos({x},{y})\\fad(200,200)}}{text}".format(
+        "Dialogue: 1,{start},{end},Hook,,0,0,0,,{{\\an8\\pos({x},{y})\\fscx{scale}\\fscy{scale}\\fad(200,200)}}{text}".format(
             start=ass_timestamp(0),
             end=ass_timestamp(preset.hook_duration_s),
-            x=x,
+            x=hook_x,
             y=hook_y,
+            scale=hook_scale,
             text=ass_escape(hook),
         )
     )
@@ -123,7 +150,13 @@ def _chunk_text(chunk: list[WordToken], active: WordToken, style: CaptionStyle) 
     return " ".join(parts)
 
 
-def _header(style: CaptionStyle, preset: PlatformPreset, config: AppConfig) -> str:
+def _header(
+    style: CaptionStyle,
+    preset: PlatformPreset,
+    config: AppConfig,
+    caption: TextPlacement,
+    hook: TextPlacement,
+) -> str:
     bold = -1 if style.bold else 0
     border_style = 3 if style.box else 1
     outline = 0 if style.box else style.outline_px
@@ -131,6 +164,8 @@ def _header(style: CaptionStyle, preset: PlatformPreset, config: AppConfig) -> s
     margin_l = preset.safe_left
     margin_r = preset.safe_right
     primary = style.primary
+    cap_size = max(1, int(round(style.size * caption.scale)))
+    hook_size = max(1, int(round((style.size + 8) * hook.scale)))
     return "\n".join(
         [
             "[Script Info]",
@@ -143,11 +178,11 @@ def _header(style: CaptionStyle, preset: PlatformPreset, config: AppConfig) -> s
             "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
             (
-                f"Style: {style.font},{style.font},{style.size},{primary},{style.highlight},{style.outline},{back},"
+                f"Style: {style.font},{style.font},{cap_size},{primary},{style.highlight},{style.outline},{back},"
                 f"{bold},0,0,0,100,100,0,0,{border_style},{outline},{style.shadow},5,{margin_l},{margin_r},0,1"
             ),
             (
-                f"Style: Hook,{style.font},{style.size + 8},{primary},{style.highlight},{style.outline},{back},"
+                f"Style: Hook,{style.font},{hook_size},{primary},{style.highlight},{style.outline},{back},"
                 f"-1,0,0,0,100,100,0,0,1,{max(outline, 4)},0,8,{margin_l},{margin_r},0,1"
             ),
             "",

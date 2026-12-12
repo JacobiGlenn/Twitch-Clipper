@@ -17,6 +17,7 @@ def validate_output(
     *,
     body_s: float,
     outro_s: float,
+    caption_y_fraction: float | None = None,
 ) -> list[str]:
     """Return human-readable failures. An empty list means the file passed."""
     proc = run_ffprobe(config, ["-print_format", "json", "-show_format", "-show_streams", str(path)])
@@ -61,7 +62,7 @@ def validate_output(
             f"{path.name}: loudness {loudness:.2f} LUFS is outside "
             f"{config.encode.loudness_lufs} ± {config.encode.loudness_tolerance_lu}"
         )
-    errors.extend(_frames(path, config, preset, body_s))
+    errors.extend(_frames(path, config, preset, body_s, caption_y_fraction))
     return errors
 
 
@@ -73,9 +74,16 @@ def _fps(value: str | None) -> float:
     return float(num) / denom if denom else 0.0
 
 
-def _frames(path: Path, config: AppConfig, preset: PlatformPreset, body_s: float) -> list[str]:
+def _frames(
+    path: Path,
+    config: AppConfig,
+    preset: PlatformPreset,
+    body_s: float,
+    caption_y_fraction: float | None = None,
+) -> list[str]:
     errors: list[str] = []
-    y = int(config.encode.height * config.captions.y_fraction)
+    y_fraction = config.captions.y_fraction if caption_y_fraction is None else caption_y_fraction
+    y = int(config.encode.height * y_fraction)
     band = 160
     y0 = max(0, y - band // 2)
     for fraction in config.encode.caption_sample_fractions:

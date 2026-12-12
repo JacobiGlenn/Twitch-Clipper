@@ -20,6 +20,7 @@ from clipforge.core.logging import configure_logging, log_event, logger
 from clipforge.core.models import (
     Candidate,
     ChatLog,
+    ClipEdit,
     ClipMetadata,
     EDL,
     JobRequest,
@@ -32,13 +33,13 @@ from clipforge.core.models import (
     WordToken,
 )
 from clipforge.core.util import file_signature, sha1_text
-from clipforge.edit.captions import chunk_words, write_ass, write_srt
+from clipforge.edit.captions import chunk_words, default_caption_placement, default_hook_placement, write_ass, write_srt
 from clipforge.edit.deadair import silence_spans, trim_cuts
-from clipforge.edit.edl import guard_window, make_edl, shift_edl
+from clipforge.edit.edl import apply_output_trim, apply_word_cuts, guard_window, make_edl, shift_edl
 from clipforge.edit.facecam import detect_facecam, load_profile
 from clipforge.edit.outro import render_card
 from clipforge.edit.reframe import choose_layout
-from clipforge.edit.remap import remap_words, source_to_output
+from clipforge.edit.remap import output_to_source, remap_words, source_to_output
 from clipforge.edit.sensitive import bleep_ranges, cut_ranges, find_flags, mask_words, resolve_action, term_list
 from clipforge.ingest.chat import download_chat_gql, load_chat
 from clipforge.ingest.downloader import TwitchDownloaderCLI, YtDlpDownloader
@@ -782,26 +783,138 @@ class Pipeline:
 
 def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken]) -> Path:
     """Burn edited caption words again without transcribing."""
-    from clipforge.core.models import EDL, LayoutPlan
-
     metadata = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
     metadata.words = words
     metadata_path.write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    srt = metadata_path.with_suffix(".srt")
-    preset = config.platforms[metadata.platform]
-    style = config.caption_styles[preset.caption_style]
-    chunks = chunk_words(words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
-    write_srt(chunks, srt)
-    ass_path = srt.with_suffix(".ass")
-    write_ass(chunks, ass_path, style, preset, config, metadata.hook_title)
+    rendered = rerender_clip(config, metadata_path)
+    return rendered[0] if rendered else metadata_path.with_suffix(".srt")
+
+
+def sibling_clip_json(metadata_path: Path, clip_id: int) -> list[Path]:
+    """JSON files for the same clip id in other platform folders."""
+    run_dir = metadata_path.parent.parent
+    found: list[Path] = []
+    if not run_dir.is_dir():
+        return [metadata_path]
+    for folder in sorted(run_dir.iterdir()):
+        if not folder.is_dir() or folder.name.startswith("_"):
+            continue
+        for path in sorted(folder.glob("*.json")):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+            if payload.get("clip_id") == clip_id and payload.get("files", {}).get("mp4"):
+                found.append(path)
+    return found or [metadata_path]
+
+
+def _source_words(words: list[WordToken], edl: EDL) -> list[WordToken]:
+    """Map remapped output words back onto source time for a fresh cut."""
+    restored: list[WordToken] = []
+    for word in words:
+        start = output_to_source(word.start, edl)
+        end = output_to_source(word.end, edl)
+        if start is None or end is None:
+            continue
+        restored.append(word.model_copy(update={"start": start, "end": end}))
+    return restored
+
+
+def apply_clip_edit(config: AppConfig, metadata: ClipMetadata, edl: EDL, layout: LayoutPlan) -> tuple[ClipMetadata, EDL, LayoutPlan]:
+    """Apply stored editor overrides to EDL, layout, captions, and the hook."""
+    edit = metadata.edit or ClipEdit()
+    source_words = _source_words(metadata.words, edl)
+    if edit.trim_start_s is not None or edit.trim_end_s is not None:
+        start = 0.0 if edit.trim_start_s is None else edit.trim_start_s
+        end = edl.duration_s if edit.trim_end_s is None else edit.trim_end_s
+        if end - start >= config.editor.min_trim_s:
+            edl = apply_output_trim(edl, start, end)
+    pad = config.editor.word_cut_pad_s
+    spans: list[tuple[float, float]] = []
+    for index in edit.cut_word_indices:
+        if index < 0 or index >= len(source_words):
+            continue
+        word = source_words[index]
+        spans.append((max(0.0, word.start - pad), word.end + pad))
+    if spans:
+        edl = apply_word_cuts(edl, spans)
+    metadata.words = remap_words(source_words, edl)
+    if edit.hook_title:
+        metadata.hook_title = edit.hook_title
+    if edit.layout:
+        layout = layout.model_copy(update={"layout": edit.layout})
+        if edit.layout == "stack" and layout.facecam is None:
+            layout = layout.model_copy(update={"layout": "blur_fill"})
+    layout = layout.model_copy(update={"zoom": edit.zoom, "pan_fraction": edit.pan_fraction})
+    metadata.layout = layout.layout
+    metadata.clip_length_s = round(edl.duration_s, 3)
+    metadata.source_start_s = edl.source_start
+    metadata.source_end_s = edl.source_end
+    return metadata, edl, layout
+
+
+def rerender_clip(config: AppConfig, metadata_path: Path) -> list[Path]:
+    """Re-encode one clip (and its enabled platform copies) from saved source and EDL."""
+    seed = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
+    edit = seed.edit or ClipEdit()
+    wanted = set(edit.platforms) if edit.platforms else {seed.platform}
+    outputs: list[Path] = []
+    for path in sibling_clip_json(metadata_path, seed.clip_id):
+        metadata = ClipMetadata.model_validate_json(path.read_text(encoding="utf-8"))
+        if metadata.platform not in wanted:
+            continue
+        metadata.words = seed.words
+        metadata.edit = seed.edit
+        metadata.hook_title = seed.hook_title
+        outputs.append(_rerender_one(config, path, metadata))
+    return outputs
+
+
+def export_clip_files(metadata_path: Path, dest_dir: Path) -> list[Path]:
+    """Copy the selected platform mp4s into dest_dir."""
+    import shutil
+
+    seed = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
+    edit = seed.edit or ClipEdit()
+    wanted = set(edit.platforms) if edit.platforms else {seed.platform}
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[Path] = []
+    for path in sibling_clip_json(metadata_path, seed.clip_id):
+        metadata = ClipMetadata.model_validate_json(path.read_text(encoding="utf-8"))
+        if metadata.platform not in wanted:
+            continue
+        mp4 = Path(metadata.files.get("mp4") or path.with_suffix(".mp4"))
+        if not mp4.is_file():
+            continue
+        target = dest_dir / mp4.name
+        shutil.copy2(mp4, target)
+        copied.append(target)
+    return copied
+
+
+def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata) -> Path:
+    """Encode a single platform file for one clip."""
     source = metadata.files.get("source")
     edl_path = metadata.files.get("edl")
     layout_path = metadata.files.get("layout")
     mp4 = metadata.files.get("mp4")
     if not (source and edl_path and layout_path and mp4 and Path(source).is_file()):
-        return srt
+        raise ClipForgeError("This clip is missing the source, edit list, or layout needed to re-render.")
     edl = EDL.model_validate_json(Path(edl_path).read_text(encoding="utf-8"))
     layout = LayoutPlan.model_validate_json(Path(layout_path).read_text(encoding="utf-8"))
+    metadata, edl, layout = apply_clip_edit(config, metadata, edl, layout)
+    Path(edl_path).write_text(edl.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    Path(layout_path).write_text(layout.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    srt = metadata_path.with_suffix(".srt")
+    preset = config.platforms[metadata.platform]
+    style = config.caption_styles[preset.caption_style]
+    chunks = chunk_words(metadata.words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
+    write_srt(chunks, srt)
+    ass_path = srt.with_suffix(".ass")
+    caption = metadata.edit.caption if metadata.edit and metadata.edit.caption else default_caption_placement(config)
+    hook_place = metadata.edit.hook if metadata.edit and metadata.edit.hook else default_hook_placement(config)
+    write_ass(chunks, ass_path, style, preset, config, metadata.hook_title, caption=caption, hook_place=hook_place)
     cfg = config.model_copy(deep=True)
     if metadata.outro_length_s > 0:
         cfg.outro.duration_s = metadata.outro_length_s
@@ -822,7 +935,17 @@ def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken
         concat_body_outro(body, outro, dest, cfg, encoder)
     else:
         body.replace(dest)
-    problems = validate_output(dest, cfg, preset, body_s=edl.duration_s, outro_s=metadata.outro_length_s)
+    problems = validate_output(
+        dest,
+        cfg,
+        preset,
+        body_s=edl.duration_s,
+        outro_s=metadata.outro_length_s,
+        caption_y_fraction=caption.y_fraction,
+    )
     if problems:
         raise ValidationFailed("; ".join(problems))
+    if metadata.edit:
+        metadata.edit = metadata.edit.model_copy(update={"trim_start_s": None, "trim_end_s": None, "cut_word_indices": []})
+    metadata_path.write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
     return dest

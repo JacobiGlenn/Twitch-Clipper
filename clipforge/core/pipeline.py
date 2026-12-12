@@ -532,6 +532,9 @@ class Pipeline:
             run_ffmpeg(cfg, ["-ss", f"{max(0.1, punch):.3f}", "-i", str(paths["mp4"]), "-frames:v", "1", str(thumb)])
             thumbs[(candidate.clip_id, platform)] = thumb.name
             metadata.files = {key: str(path) for key, path in paths.items()}
+            metadata.files["source"] = str(task["media"])
+            metadata.files["edl"] = str(work / f"edl_{candidate.clip_id}.json")
+            metadata.files["layout"] = str(work / f"layout_{candidate.clip_id}.json")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
             rendered.append(metadata)
             self._emit(meta.vod_id or meta.login, "render", f"Rendered {paths['mp4'].name}", 0.8)
@@ -560,6 +563,8 @@ class Pipeline:
 
 def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken]) -> Path:
     """Burn edited caption words again without transcribing."""
+    from clipforge.core.models import EDL, LayoutPlan
+
     metadata = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
     metadata.words = words
     metadata_path.write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -568,5 +573,37 @@ def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken
     style = config.caption_styles[preset.caption_style]
     chunks = chunk_words(words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
     write_srt(chunks, srt)
-    write_ass(chunks, srt.with_suffix(".ass"), style, preset, config, metadata.hook_title)
-    return srt
+    ass_path = srt.with_suffix(".ass")
+    write_ass(chunks, ass_path, style, preset, config, metadata.hook_title)
+    source = metadata.files.get("source")
+    edl_path = metadata.files.get("edl")
+    layout_path = metadata.files.get("layout")
+    mp4 = metadata.files.get("mp4")
+    if not (source and edl_path and layout_path and mp4 and Path(source).is_file()):
+        return srt
+    edl = EDL.model_validate_json(Path(edl_path).read_text(encoding="utf-8"))
+    layout = LayoutPlan.model_validate_json(Path(layout_path).read_text(encoding="utf-8"))
+    cfg = config.model_copy(deep=True)
+    if metadata.outro_length_s > 0:
+        cfg.outro.duration_s = metadata.outro_length_s
+    probe = probe_media(Path(source), cfg)
+    encoder = choose_encoder(cfg)
+    dest = Path(mp4)
+    work = dest.parent.parent / "_work"
+    work.mkdir(parents=True, exist_ok=True)
+    body = work / f"{dest.stem}_body.mp4"
+    render_body(Path(source), body, edl, probe, layout, ass_path, cfg, encoder, audio_index=0, bleeps=bleep_ranges(metadata.flags))
+    if metadata.outro_length_s > 0:
+        card = body.with_suffix(".png")
+        last = body.with_name(body.stem + "_last.png")
+        run_ffmpeg(cfg, ["-sseof", "-0.08", "-i", str(body), "-frames:v", "1", str(last)])
+        render_card(card, cfg, preset, login=metadata.streamer, game="", last_frame=last, avatar=None)
+        outro = body.with_name(body.stem + "_outro.mp4")
+        render_outro_video(card, outro, cfg, encoder)
+        concat_body_outro(body, outro, dest, cfg, encoder)
+    else:
+        body.replace(dest)
+    problems = validate_output(dest, cfg, preset, body_s=edl.duration_s, outro_s=metadata.outro_length_s)
+    if problems:
+        raise ValidationFailed("; ".join(problems))
+    return dest

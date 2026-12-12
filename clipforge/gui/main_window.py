@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self._build_setup()
         self._build_job()
         self.review = ReviewView()
+        self.review.rerender_requested.connect(self._rerender_captions)
         self.stack.addWidget(self.review)
         if not skip_wizard:
             settings = load_settings(config)
@@ -189,6 +190,22 @@ class MainWindow(QMainWindow):
     def _cancel(self) -> None:
         if self._thread is not None:
             self._thread.cancel()
+
+    def _rerender_captions(self, metadata_path: str) -> None:
+        """Burn the edited words into the selected clip again."""
+        import json
+
+        from clipforge.core.errors import ClipForgeError
+        from clipforge.core.models import WordToken
+        from clipforge.core.pipeline import rerender_words
+
+        path = Path(metadata_path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        words = [WordToken.model_validate(word) for word in payload.get("words") or []]
+        try:
+            rerender_words(self.config, path, words)
+        except ClipForgeError as exc:
+            QMessageBox.warning(self, "ClipForge", exc.user_message)
 
     def _done(self, _source: str) -> None:
         if self.destination is not None:

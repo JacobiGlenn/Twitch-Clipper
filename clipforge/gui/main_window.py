@@ -74,7 +74,10 @@ class _RunThread(QThread):
             self.failed.emit(exc.user_message)
             return
         except Exception:
-            self.failed.emit("The run failed. Details are in the log file, not this window.")
+            from clipforge.core.paths import cache_dir
+
+            log_path = cache_dir(self.config.paths.settings_dirname) / "clipforge.log"
+            self.failed.emit(f"The run failed. The log is {log_path}.")
             return
         self.finished_ok.emit(summary.source)
 
@@ -760,7 +763,7 @@ class MainWindow(QMainWindow):
         elapsed = time.monotonic() - self._started
         self.job_view.mark_done()
         self.job_view.stage.setText("Done")
-        self.job_view.detail.setText("The clips are in the folder.")
+        self.job_view.detail.setText("The clips are in ClipForge Videos, in a folder for each platform.")
         self.job_view.set_elapsed(elapsed)
         self.job_view.cancel_button.setEnabled(False)
         self.cancel_home.hide()
@@ -837,7 +840,11 @@ def launch(config: AppConfig | None = None) -> None:
     from clipforge.core.config import load_config
 
     app = QApplication.instance() or QApplication(sys.argv)
+    from clipforge.core.paths import purge_stale_cache
+
+    loaded = config or load_config()
+    purge_stale_cache(loaded.paths.settings_dirname, loaded.paths.cache_keep_s)
     app.setStyleSheet(style_sheet())
-    window = MainWindow(config or load_config())
+    window = MainWindow(loaded)
     window.show()
     app.exec()

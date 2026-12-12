@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QRectF, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
 
@@ -334,12 +334,19 @@ class PreviewPlayer(QWidget):
         layout.addWidget(self.timeline)
         self.play.clicked.connect(self.toggle)
         self.scrub.sliderMoved.connect(self._scrub)
-        self.timeline.seeked.connect(self.seek)
+        self.scrub.sliderPressed.connect(self._scrub_start)
+        self.scrub.sliderReleased.connect(self._scrub_end)
+        self.timeline.seeked.connect(self._seek_with_sound)
         self._duration_ms = 0
         self._playing = False
+        self._scrubbing = False
+        self._resume_after_scrub = False
+        self._preview_burst = False
         if QVideoWidget is not None and QMediaPlayer is not None:
             self.player = QMediaPlayer()
             self.audio = QAudioOutput()
+            self.audio.setVolume(1.0)
+            self.audio.setMuted(False)
             self.player.setAudioOutput(self.audio)
             self.player.setVideoOutput(self.canvas.video)
             self.player.positionChanged.connect(self._on_position)
@@ -364,6 +371,35 @@ class PreviewPlayer(QWidget):
             return
         self.player.setPosition(int(seconds * 1000))
 
+    def _seek_with_sound(self, seconds: float) -> None:
+        """Seek and play a short burst so the jump is audible."""
+        self.seek(seconds)
+        if self.player is None or self._playing or self._scrubbing:
+            return
+        self._preview_burst = True
+        self.player.play()
+        QTimer.singleShot(220, self._pause_after_preview)
+
+    def _pause_after_preview(self) -> None:
+        if self.player is None or self._scrubbing or not self._preview_burst:
+            return
+        self._preview_burst = False
+        self.player.pause()
+
+    def _scrub_start(self) -> None:
+        """Start playback for the drag so scrubbing is audible."""
+        self._scrubbing = True
+        self._resume_after_scrub = self._playing
+        if self.player is not None and not self._playing:
+            self.player.play()
+
+    def _scrub_end(self) -> None:
+        """Stop the scrub preview unless the clip was already playing."""
+        self._scrubbing = False
+        if self.player is not None and not self._resume_after_scrub:
+            self.player.pause()
+        self._resume_after_scrub = False
+
     def load(self, path: str) -> None:
         """Open a local file. Does not autoplay, so the editor stays still until Play."""
         if self.player is None:
@@ -377,6 +413,8 @@ class PreviewPlayer(QWidget):
         if self._duration_ms <= 0:
             return
         self.seek(value / 1000 * (self._duration_ms / 1000))
+        if self.player is not None and self._scrubbing and self.player.playbackState() != self.player.PlaybackState.PlayingState:
+            self.player.play()
 
     def _on_duration(self, duration: int) -> None:
         self._duration_ms = max(0, duration)

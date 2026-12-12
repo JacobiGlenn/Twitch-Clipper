@@ -131,6 +131,9 @@ class Pipeline:
         """Execute the request. A previous job id resumes that row."""
         destination = Path(request.destination)
         destination.mkdir(parents=True, exist_ok=True)
+        from clipforge.core.paths import purge_stale_cache
+
+        purge_stale_cache(self.config.paths.settings_dirname, self.config.paths.cache_keep_s)
         self._destination_before = _listing(destination)
         self._source_folder: Path | None = None
         self._source_before: set[str] | None = None
@@ -170,7 +173,8 @@ class Pipeline:
             self._run_succeeded = True
             return summary
         except Exception as exc:
-            message = exc.user_message if isinstance(exc, ClipForgeError) else "The run failed. See the log for details."
+            log_path = self._cache_root / "clipforge.log"
+            message = exc.user_message if isinstance(exc, ClipForgeError) else f"The run failed. The log is {log_path}."
             log_event(logger(), "job_failed", error=type(exc).__name__)
             logger().exception("job failed")
             store.update(record_id, status="error", error=message)
@@ -215,12 +219,14 @@ class Pipeline:
             meta.display_name = login
         vod_id = meta.vod_id or f"local-{sha1_text(str(media_path))[:8]}"
         meta.vod_id = vod_id
-        from clipforge.output.layout import source_folder_name
+        from clipforge.output.layout import videos_root
 
-        folder = Path(request.destination) / source_folder_name(meta.display_name or login, vod_id)
+        folder = videos_root(Path(request.destination))
+        existed = folder.is_dir()
+        folder.mkdir(parents=True, exist_ok=True)
         if self._source_folder is None:
             self._source_folder = folder
-            self._source_before = _listing(folder) if folder.is_dir() else set()
+            self._source_before = {str(path.relative_to(folder)) for path in folder.rglob("*")} if existed else set()
         run_dir = self._cache_root / "jobs" / job_id
         run_dir.mkdir(parents=True, exist_ok=True)
         if meta.url and meta.vod_id:
@@ -915,7 +921,7 @@ class Pipeline:
                 cfg,
                 metadata,
                 "",
-                destination=self._clip_destination(request, meta),
+                destination=self._clip_destination(request, meta, platform),
                 streamer=meta.display_name or meta.login,
                 vod_id=meta.vod_id or "vod",
                 index=self._platform_counts[platform],
@@ -981,7 +987,14 @@ class Pipeline:
             else:
                 body.replace(paths["mp4"])
             correct_loudness(paths["mp4"], cfg)
-            problems = validate_output(paths["mp4"], cfg, preset, body_s=edl.duration_s, outro_s=outro_s)
+            problems = validate_output(
+                paths["mp4"],
+                cfg,
+                preset,
+                body_s=edl.duration_s,
+                outro_s=outro_s,
+                words=task.get("words") or [],
+            )
             if problems:
                 text = "; ".join(problems)
                 fast = (not cfg.encode.measure_loudness) or cfg.encode.concat_copy
@@ -1078,13 +1091,11 @@ class Pipeline:
             warnings.append("One clip failed and the rest kept going.")
             log_event(logger(), "clip_failed", error=type(exc).__name__)
 
-    def _clip_destination(self, request: JobRequest, meta: VodMetadata) -> Path:
-        """Folder that receives this source video's finished mp4 files."""
-        from clipforge.output.layout import source_folder_name
+    def _clip_destination(self, request: JobRequest, meta: VodMetadata, platform: str) -> Path:
+        """Social-media folder that receives this platform's finished mp4 files."""
+        from clipforge.output.layout import platform_video_dir
 
-        if self._source_folder is not None:
-            return self._source_folder
-        return Path(request.destination) / source_folder_name(meta.display_name or meta.login, meta.vod_id or "vod")
+        return platform_video_dir(Path(request.destination), platform, self.config)
 
     def _clean_destination(self, destination: Path, *, succeeded: bool = True) -> None:
         """Remove what this job created. Files that were already in the folder stay."""
@@ -1109,42 +1120,33 @@ class Pipeline:
         before = self._destination_before
         if before is None:
             before = set()
-        keep = self._source_folder.name if succeeded and self._source_folder is not None else None
+        from clipforge.output.layout import videos_root
+
+        keep = videos_root(destination).name
         for path in list(destination.iterdir()):
             if path.name in before:
                 continue
-            if keep is not None and path.name == keep:
+            if path.name == keep:
                 continue
             if path.is_dir():
                 shutil.rmtree(path, ignore_errors=True)
             else:
                 path.unlink(missing_ok=True)
-        folder = self._source_folder
-        if folder is None or not folder.is_dir():
-            return
-        if not succeeded:
-            if folder.name not in before:
-                shutil.rmtree(folder, ignore_errors=True)
-                return
-            previous = self._source_before or set()
-            for path in list(folder.iterdir()):
-                if path.name in previous:
-                    continue
-                if path.is_dir():
-                    shutil.rmtree(path, ignore_errors=True)
-                else:
-                    path.unlink(missing_ok=True)
+        folder = videos_root(destination)
+        if not folder.is_dir() or not succeeded:
             return
         previous = self._source_before or set()
-        for path in list(folder.iterdir()):
-            if path.name in previous:
+        for path in list(folder.rglob("*")):
+            if not path.exists():
+                continue
+            relative = str(path.relative_to(folder))
+            if relative in previous:
                 continue
             if path.is_file() and path.suffix.lower() == ".mp4":
                 continue
             if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
+                continue
+            path.unlink(missing_ok=True)
 
     def _thumb_path(self, run_dir: Path, video: Path) -> Path:
         folder = run_dir / "thumbs"
@@ -1158,6 +1160,7 @@ class Pipeline:
 
     def _write_review(self, review: list[Candidate], run_dir: Path) -> None:
         folder = run_dir / "_review"
+        folder.mkdir(parents=True, exist_ok=True)
         for index, candidate in enumerate(review, start=1):
             (folder / f"review_{index:03d}.json").write_text(candidate.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
@@ -1490,6 +1493,7 @@ def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata
         body_s=edl.duration_s,
         outro_s=metadata.outro_length_s,
         caption_y_fraction=caption.y_fraction,
+        words=metadata.words,
     )
     if problems:
         raise ValidationFailed("; ".join(problems))

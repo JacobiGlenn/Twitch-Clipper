@@ -18,6 +18,7 @@ def validate_output(
     body_s: float,
     outro_s: float,
     caption_y_fraction: float | None = None,
+    words: list | None = None,
 ) -> list[str]:
     """Return human-readable failures. An empty list means the file passed."""
     proc = run_ffprobe(config, ["-print_format", "json", "-show_format", "-show_streams", str(path)])
@@ -62,7 +63,7 @@ def validate_output(
             f"{path.name}: loudness {loudness:.2f} LUFS is outside "
             f"{config.encode.loudness_lufs} ± {config.encode.loudness_tolerance_lu}"
         )
-    errors.extend(_frames(path, config, preset, body_s, caption_y_fraction))
+    errors.extend(_frames(path, config, preset, body_s, caption_y_fraction, words))
     return errors
 
 
@@ -80,14 +81,19 @@ def _frames(
     preset: PlatformPreset,
     body_s: float,
     caption_y_fraction: float | None = None,
+    words: list | None = None,
 ) -> list[str]:
     errors: list[str] = []
     y_fraction = config.captions.y_fraction if caption_y_fraction is None else caption_y_fraction
     y = int(config.encode.height * y_fraction)
     band = 160
     y0 = max(0, y - band // 2)
+    checked = 0
     for fraction in config.encode.caption_sample_fractions:
         timestamp = max(0.1, body_s * fraction)
+        if words and not _caption_due(words, timestamp):
+            continue
+        checked += 1
         frame = path.parent / f".{path.stem}_{fraction:.2f}.png"
         run_ffmpeg(config, ["-ss", f"{timestamp:.3f}", "-i", str(path), "-frames:v", "1", str(frame)])
         bright = _bright_count(frame, y0, band, preset.safe_left, preset.safe_right, config)
@@ -95,6 +101,8 @@ def _frames(
         if bright < config.encode.caption_bright_min_pixels:
             errors.append(f"{path.name}: captions not visible around {timestamp:.2f}s")
             break
+    if words and checked == 0 and words:
+        errors.append(f"{path.name}: captions were never on screen at a sampled moment")
     head = path.parent / f".{path.stem}_head.png"
     tail = path.parent / f".{path.stem}_tail.png"
     run_ffmpeg(config, ["-ss", "0", "-i", str(path), "-frames:v", "1", str(head)])
@@ -105,6 +113,16 @@ def _frames(
         if luma < config.encode.black_luma_max:
             errors.append(f"{path.name}: {label} frame looks black (luma {luma:.1f})")
     return errors
+
+
+def _caption_due(words: list, timestamp: float) -> bool:
+    """A caption should be visible when a spoken word covers this moment."""
+    for word in words:
+        start = float(getattr(word, "start", 0.0))
+        end = float(getattr(word, "end", start))
+        if start - 0.05 <= timestamp <= end + 0.15:
+            return True
+    return False
 
 
 def _bright_count(path: Path, y0: int, band: int, left: int, right: int, config: AppConfig) -> int:

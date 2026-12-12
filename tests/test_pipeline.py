@@ -30,12 +30,15 @@ def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
     dest = tmp_path / "out"
     summary = Pipeline(app_config).run(_request(dest, fixture))
     assert summary.clips_rendered >= 1
-    folders = [path for path in dest.iterdir() if path.is_dir()]
-    assert len(folders) == 1
-    videos = sorted(path for path in folders[0].iterdir() if path.suffix == ".mp4")
+    videos_root = dest / "ClipForge Videos"
+    assert videos_root.is_dir()
+    assert {path.name for path in dest.iterdir()} == {"ClipForge Videos"}
+    platform_dirs = [path for path in videos_root.iterdir() if path.is_dir()]
+    assert platform_dirs
+    videos = sorted(path for path in videos_root.rglob("*.mp4"))
     assert videos
-    assert {path.name for path in dest.iterdir()} == {folders[0].name}
-    assert {path.name for path in folders[0].iterdir()} == {path.name for path in videos}
+    assert all(path.parent.parent == videos_root for path in videos)
+    assert all(path.suffix == ".mp4" for folder in platform_dirs for path in folder.iterdir())
     names = {path.name for path in videos}
     assert any(name.startswith("fixturecaster_stream") and "_TikTok" in name for name in names)
     assert any("_Instagram" in name for name in names)

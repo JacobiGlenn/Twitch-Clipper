@@ -50,11 +50,11 @@ Modes are `smart_skim` (default), `full_download`, and `local_analysis`. Platfor
 ## Output
 
 ```text
-<destination>/<streamer>_<vodId>_<date>/
-  tiktok/  instagram_reels/  facebook_reels/
-  _review/  _work/
-  index.csv  report.md  report.html  run_summary.json
+<destination>/ClipForge Videos/
+  TikTok/  Instagram/  Facebook/
 ```
+
+Finished mp4 files go in those platform folders. If the folders already exist, new clips are added beside the ones already there. Work files, reports, and the log stay in the ClipForge cache for one hour so a failed run can still be read. The failure message names the log path.
 
 The same clip id is used in every platform folder. Filenames look like `001_s8.6_funny_watch-this-moment_TT.mp4`.
 

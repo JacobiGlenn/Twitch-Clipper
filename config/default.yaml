@@ -7,6 +7,7 @@ paths:
   feedback_record_template: "{clip_key}.json"
   feedback_index_filename: "index.json"
   feedback_review_filename: "review.json"
+  cache_keep_s: 3600
 
 feedback:
   review_days: 14

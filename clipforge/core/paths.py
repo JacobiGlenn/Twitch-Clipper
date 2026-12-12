@@ -62,6 +62,33 @@ def cache_dir(dirname: str) -> Path:
     return path
 
 
+def purge_stale_cache(dirname: str, keep_s: float) -> None:
+    """Delete job folders and old logs after the keep window. Finished videos stay in the destination."""
+    import shutil
+    import time
+
+    root = cache_dir(dirname)
+    cutoff = time.time() - max(0.0, keep_s)
+    jobs = root / "jobs"
+    if jobs.is_dir():
+        for path in jobs.iterdir():
+            try:
+                stale = path.stat().st_mtime < cutoff
+            except OSError:
+                continue
+            if stale and path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            elif stale and path.is_file():
+                path.unlink(missing_ok=True)
+    for path in root.glob("clipforge*.log"):
+        try:
+            stale = path.stat().st_mtime < cutoff
+        except OSError:
+            continue
+        if stale:
+            path.unlink(missing_ok=True)
+
+
 def profiles_dir() -> Path:
     """Return the repo profiles directory, creating it if needed."""
     path = repo_root() / "profiles"

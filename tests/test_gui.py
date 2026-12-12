@@ -182,6 +182,46 @@ def test_progressive_payload_without_files(app_config) -> None:
     assert cards[0].platforms == ["tiktok", "instagram_reels"]
 
 
+def test_scrub_starts_playback_so_the_jump_can_be_heard(tmp_path, app_config) -> None:
+    import time
+
+    from clipforge.core.ffmpeg import run_ffmpeg
+    from clipforge.gui.player import PreviewPlayer
+
+    app = _app()
+    video = tmp_path / "scrub.mp4"
+    run_ffmpeg(
+        app_config,
+        [
+            "-f", "lavfi", "-i", "testsrc=size=160x90:rate=8:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            str(video),
+        ],
+    )
+    player = PreviewPlayer(app_config)
+    if player.player is None:
+        return
+    player.load(str(video))
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and player._duration_ms <= 0:
+        app.processEvents()
+        time.sleep(0.02)
+    if player._duration_ms <= 0:
+        raise AssertionError("the preview never loaded a duration, so scrub audio could not be checked")
+    assert player.audio.volume() == 1.0
+    assert player.audio.isMuted() is False
+    player._scrub_start()
+    player._scrub(500)
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and player.player.playbackState() != player.player.PlaybackState.PlayingState:
+        app.processEvents()
+        time.sleep(0.02)
+    assert player.player.playbackState() == player.player.PlaybackState.PlayingState
+    player._scrub_end()
+    assert player._scrubbing is False
+
+
 def test_folder_rebuild(tmp_path, app_config) -> None:
     _clip_json(tmp_path / "show" / "tiktok" / "003_clip.json", 3, "tiktok")
     _clip_json(tmp_path / "show" / "facebook_reels" / "003_clip.json", 3, "facebook_reels")

@@ -47,8 +47,8 @@ def test_failed_job_removes_only_what_it_created(tmp_path: Path, app_config, mon
     old_clip.write_bytes(b"old")
 
     def boom(self, request, source, job_id, store):
-        created = dest / "coragypz_stream2956233994"
-        created.mkdir()
+        created = dest / "ClipForge Videos" / "TikTok"
+        created.mkdir(parents=True)
         (created / "coragypz_stream2956233994_TikTok1.mp4").write_bytes(b"partial")
         (dest / "_incoming").mkdir()
         (dest / "_incoming" / "source.mp4").write_bytes(b"tmp")
@@ -64,7 +64,7 @@ def test_failed_job_removes_only_what_it_created(tmp_path: Path, app_config, mon
         raise AssertionError("the cancelled job should fail")
     assert existing.read_text(encoding="utf-8") == "keep"
     assert old_clip.read_bytes() == b"old"
-    assert not (dest / "coragypz_stream2956233994").exists()
+    assert (dest / "ClipForge Videos" / "TikTok" / "coragypz_stream2956233994_TikTok1.mp4").is_file()
     assert not (dest / "_incoming").exists()
 
 
@@ -74,20 +74,58 @@ def test_success_keeps_one_folder_of_mp4s(tmp_path: Path, app_config) -> None:
     dest = tmp_path / "Downloads"
     dest.mkdir()
     (dest / "notes.txt").write_text("keep", encoding="utf-8")
-    folder = dest / "coragypz_stream2956233994"
-    folder.mkdir()
+    folder = dest / "ClipForge Videos" / "TikTok"
+    folder.mkdir(parents=True)
     (folder / "coragypz_stream2956233994_TikTok1.mp4").write_bytes(b"clip")
     (folder / "notes.json").write_text("{}", encoding="utf-8")
     (dest / "_work").mkdir()
     pipeline = Pipeline(app_config)
     pipeline._destination_before = {"notes.txt"}
-    pipeline._source_folder = folder
+    pipeline._source_folder = dest / "ClipForge Videos"
     pipeline._source_before = set()
     pipeline._clean_destination(dest, succeeded=True)
     assert (dest / "notes.txt").read_text(encoding="utf-8") == "keep"
     assert not (dest / "_work").exists()
     assert (folder / "coragypz_stream2956233994_TikTok1.mp4").is_file()
     assert not (folder / "notes.json").exists()
+
+
+def test_stale_job_cache_is_removed_after_an_hour(tmp_path: Path, app_config, monkeypatch) -> None:
+    import os
+    import time
+
+    from clipforge.core.paths import cache_dir, purge_stale_cache
+
+    monkeypatch.setenv("CLIPFORGE_HOME", str(tmp_path / "home"))
+    root = cache_dir(app_config.paths.settings_dirname)
+    old = root / "jobs" / "old-job"
+    fresh = root / "jobs" / "fresh-job"
+    old.mkdir(parents=True)
+    fresh.mkdir(parents=True)
+    (old / "clipforge-note.txt").write_text("old", encoding="utf-8")
+    stale = time.time() - app_config.paths.cache_keep_s - 5
+    os.utime(old, (stale, stale))
+    purge_stale_cache(app_config.paths.settings_dirname, app_config.paths.cache_keep_s)
+    assert not old.exists()
+    assert fresh.is_dir()
+
+
+def test_review_folder_is_created(tmp_path: Path, app_config) -> None:
+    from clipforge.core.models import Candidate, MomentJudgement
+    from clipforge.core.pipeline import Pipeline
+
+    run_dir = tmp_path / "job"
+    run_dir.mkdir()
+    candidate = Candidate(
+        clip_id=1,
+        start=0,
+        end=8,
+        punchline_ts=2,
+        score=8,
+        judgement=MomentJudgement(keep=True, start=0, end=8, punchline_ts=2),
+    )
+    Pipeline(app_config)._write_review([candidate], run_dir)
+    assert (run_dir / "_review" / "review_001.json").is_file()
 
 
 def test_collision_does_not_overwrite(tmp_path: Path) -> None:

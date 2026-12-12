@@ -22,6 +22,7 @@ class PathsConfig(_Strict):
     feedback_record_template: str = "{clip_key}.json"
     feedback_index_filename: str = "index.json"
     feedback_review_filename: str = "review.json"
+    cache_keep_s: float = 3600
 
 
 class FeedbackConfig(_Strict):

@@ -36,6 +36,19 @@ def source_folder_name(streamer: str, vod_id: str) -> str:
     return f"{safe_token(streamer, 'streamer')}_stream{safe_token(vod_id, 'vod')}"
 
 
+def videos_root(destination: Path) -> Path:
+    """Folder that holds every finished clip for this destination."""
+    return destination / "ClipForge Videos"
+
+
+def platform_video_dir(destination: Path, platform: str, config: AppConfig) -> Path:
+    """Social-media folder inside ClipForge Videos. Existing folders are reused."""
+    label = config.output.platform_names.get(platform) or safe_token(platform, "Clip")
+    folder = videos_root(destination) / label
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def final_clip_name(config: AppConfig, streamer: str, vod_id: str, platform: str, index: int) -> str:
     """Name one finished clip from the YAML template."""
     label = config.output.platform_names.get(platform) or safe_token(platform, "Clip")

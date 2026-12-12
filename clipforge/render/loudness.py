@@ -1,0 +1,66 @@
+"""Two-pass EBU loudness measurement via ffmpeg loudnorm."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from clipforge.core.config import AppConfig
+from clipforge.core.ffmpeg import run_ffmpeg
+
+
+def measure(path: Path, config: AppConfig) -> dict[str, str]:
+    """First loudnorm pass. Returns the measured_* values for the second pass."""
+    enc = config.encode
+    proc = run_ffmpeg(
+        config,
+        [
+            "-i",
+            str(path),
+            "-af",
+            f"loudnorm=I={enc.loudness_lufs}:TP={enc.true_peak_dbtp}:LRA={enc.loudness_lra}:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+    )
+    match = re.search(r"\{[\s\S]*\}", proc.stderr or "")
+    if not match:
+        return {}
+    payload = json.loads(match.group(0))
+    return {
+        "measured_I": str(payload.get("input_i", enc.loudness_lufs)),
+        "measured_TP": str(payload.get("input_tp", enc.true_peak_dbtp)),
+        "measured_LRA": str(payload.get("input_lra", enc.loudness_lra)),
+        "measured_thresh": str(payload.get("input_thresh", "-30")),
+        "offset": str(payload.get("target_offset", "0")),
+    }
+
+
+def loudnorm_filter(config: AppConfig, measured: dict[str, str] | None = None) -> str:
+    """Second-pass filter when measured values exist, otherwise a single pass."""
+    enc = config.encode
+    base = f"loudnorm=I={enc.loudness_lufs}:TP={enc.true_peak_dbtp}:LRA={enc.loudness_lra}"
+    if not measured:
+        return base
+    return (
+        f"{base}:measured_I={measured['measured_I']}:measured_TP={measured['measured_TP']}:"
+        f"measured_LRA={measured['measured_LRA']}:measured_thresh={measured['measured_thresh']}:"
+        f"offset={measured['offset']}:linear=true"
+    )
+
+
+def integrated_lufs(path: Path, config: AppConfig) -> float | None:
+    """Read input_i from a print-only pass. None if ffmpeg could not measure."""
+    try:
+        measured = measure(path, config)
+    except Exception:
+        return None
+    raw = measured.get("measured_I")
+    if raw is None or raw in {"-inf", "inf"}:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None

@@ -65,6 +65,17 @@ def style_sheet() -> str:
         text-align: left;
         padding: 2px 0;
     }
+    QSlider::groove:horizontal {
+        height: 6px;
+        background: #3a362f;
+        border-radius: 3px;
+    }
+    QSlider::handle:horizontal {
+        width: 14px;
+        margin: -5px 0;
+        background: #ff5c2a;
+        border-radius: 7px;
+    }
     QPushButton#textButton:hover, QPushButton#chooseDestination:hover { color: #ffffff; }
     QPushButton#textButton:checked { color: #ff5c2a; }
     QScrollArea { border: none; background: transparent; }

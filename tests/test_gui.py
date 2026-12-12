@@ -33,7 +33,11 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert window.job_view.back_button.text() == "Back"
     assert window.job_view.cancel_button.text() == "Cancel"
     assert window.review.back_button.text() == "Back to progress"
-    assert window.review.folder_button.text() == "Show the folder"
+    assert window.review.rerender.text() == "Re-render"
+    assert window.review.export_button.text() == "Export"
+    assert window.review.player.play.text() == "Play"
+    assert window.review.zoom.minimum() < 100
+    assert window.review.zoom.maximum() > 100
     window.confirm.back.emit()
     assert window.stack.currentWidget() is window.home_page
 

@@ -257,6 +257,47 @@ class JobsConfig(_Strict):
     parallel_renders: int
 
 
+class ProgressStageWeights(_Strict):
+    ingest: float
+    signals: float
+    select: float
+    edit: float
+    render: float
+    output: float
+
+
+class ProgressUiStep(_Strict):
+    key: str
+    label: str
+    stages: list[str]
+
+
+class ProgressEtaConfig(_Strict):
+    ema_alpha: float
+    min_elapsed_s: float
+    min_progress: float
+    min_samples: int
+    stall_rise: float
+    range_slack: float
+    watch_interval_s: float
+
+
+class ProgressIngestParts(_Strict):
+    meta: float
+    download: float
+    probe: float
+    chat: float
+
+
+class ProgressConfig(_Strict):
+    """Stage weights and ETA smoothing. Numbers live in YAML."""
+
+    stage_weights: ProgressStageWeights
+    ui_steps: list[ProgressUiStep]
+    eta: ProgressEtaConfig
+    ingest_parts: ProgressIngestParts
+
+
 class LLMSettings(_Strict):
     provider: str
     anthropic_model: str
@@ -397,6 +438,7 @@ class AppConfig(_Strict):
     outro: OutroConfig
     encode: EncodeConfig
     jobs: JobsConfig
+    progress: ProgressConfig
     llm: LLMSettings
     whisper: WhisperConfig
     lexicon: LexiconConfig

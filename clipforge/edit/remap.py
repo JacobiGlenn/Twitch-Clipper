@@ -16,6 +16,17 @@ def source_to_output(time_s: float, edl: EDL) -> float | None:
     return None
 
 
+def output_to_source(time_s: float, edl: EDL) -> float | None:
+    """Map an output time back onto the source, or None if it is past the end."""
+    cursor = 0.0
+    for segment in edl.segments:
+        length = segment.src_end - segment.src_start
+        if cursor <= time_s <= cursor + length:
+            return segment.src_start + (time_s - cursor)
+        cursor += length
+    return None
+
+
 def remap_words(words: list[WordToken], edl: EDL) -> list[WordToken]:
     """Keep words that sit fully inside a kept segment and shift them onto output time."""
     remapped: list[WordToken] = []

@@ -155,8 +155,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = config
         self.setWindowTitle("ClipForge")
-        self.resize(980, 760)
-        self.setMinimumSize(760, 620)
+        self.resize(config.editor.window_width, config.editor.window_height)
+        self.setMinimumSize(config.editor.window_min_width, config.editor.window_min_height)
         self.setStyleSheet(style_sheet())
         self.destination: Path | None = None
         self.file_paths: list[str] = []
@@ -172,11 +172,11 @@ class MainWindow(QMainWindow):
         self._build_setup()
         self._build_confirm()
         self._build_job()
-        self.review = ReviewView()
+        self.review = ReviewView(config)
         self.review.rerender_requested.connect(self._rerender_captions)
+        self.review.export_requested.connect(self._export_clip)
         self.review.back.connect(lambda: self.stack.setCurrentWidget(self.job_page))
-        self.review.open_folder.connect(self._open_destination)
-        self.review_page = self._scroll(self.review)
+        self.review_page = self.review
         self.stack.addWidget(self.review_page)
         if not skip_wizard:
             settings = load_settings(config)
@@ -374,8 +374,22 @@ class MainWindow(QMainWindow):
 
     def _show_review(self) -> None:
         if self.destination is not None:
-            self.review.load_folder(self.destination)
+            run = self._latest_run_dir()
+            self.review.load_folder(run or self.destination)
         self.stack.setCurrentWidget(self.review_page)
+
+    def _latest_run_dir(self) -> Path | None:
+        """Most recently written run folder under the destination."""
+        if self.destination is None or not self.destination.is_dir():
+            return None
+        runs = [
+            path
+            for path in self.destination.iterdir()
+            if path.is_dir() and not path.name.startswith(".") and path.name != "_incoming"
+        ]
+        if not runs:
+            return None
+        return max(runs, key=lambda path: path.stat().st_mtime)
 
     def _continue(self) -> None:
         found = self._source()
@@ -478,22 +492,37 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "ClipForge", message)
 
     def _rerender_captions(self, metadata_path: str) -> None:
-        """Burn the edited words into the selected clip again."""
-        import json
-
+        """Re-encode the open clip with the editor overrides."""
         from clipforge.core.errors import ClipForgeError
-        from clipforge.core.models import WordToken
-        from clipforge.core.pipeline import rerender_words
+        from clipforge.core.pipeline import rerender_clip
 
         path = Path(metadata_path)
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        words = [WordToken.model_validate(word) for word in payload.get("words") or []]
+        self.review.status.setText("Re-rendering this clip…")
+        self.review.rerender.setEnabled(False)
         try:
-            rerender_words(self.config, path, words)
+            rerender_clip(self.config, path)
         except ClipForgeError as exc:
             QMessageBox.warning(self, "ClipForge", exc.user_message)
+            self.review.status.setText(exc.user_message)
         else:
-            self.job_view.detail.setText("Captions were burned again.")
+            self.job_view.detail.setText("This clip was rendered again.")
+            self.review.status.setText("Re-render finished.")
+            self.review.reload_current()
+        finally:
+            self.review.rerender.setEnabled(True)
+
+    def _export_clip(self, metadata_path: str) -> None:
+        """Copy the selected platform files to a folder the user picks."""
+        from clipforge.core.pipeline import export_clip_files
+
+        chosen = QFileDialog.getExistingDirectory(self, "Export clip", str(self.destination or Path.home()))
+        if not chosen:
+            return
+        copied = export_clip_files(Path(metadata_path), Path(chosen))
+        if not copied:
+            QMessageBox.warning(self, "ClipForge", "Nothing was exported. Re-render the clip first.")
+            return
+        self.review.status.setText(f"Exported {len(copied)} file{'s' if len(copied) != 1 else ''}.")
 
     def _done(self, _source: str) -> None:
         self._clock.stop()

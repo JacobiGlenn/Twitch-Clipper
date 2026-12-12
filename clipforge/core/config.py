@@ -183,6 +183,8 @@ class CaptionsConfig(_Strict):
     max_words_per_chunk: int
     max_chars_per_line: int
     y_fraction: float
+    x_fraction: float
+    scale: float
     hold_gap_s: float
 
 
@@ -190,7 +192,34 @@ class HookConfig(_Strict):
     words: int
     fallback: str
     pop_in_s: float
+    y_fraction: float
+    x_fraction: float
+    scale: float
     stopwords: list[str]
+
+
+class EditorConfig(_Strict):
+    """Clip editor ranges and preview size. The GUI reads these, not literals."""
+
+    zoom_min: float
+    zoom_max: float
+    zoom_default: float
+    pan_default: float
+    caption_scale_min: float
+    caption_scale_max: float
+    preview_width: int
+    preview_height: int
+    timeline_height: int
+    handle_hit_px: int
+    min_trim_s: float
+    word_cut_pad_s: float
+    window_width: int
+    window_height: int
+    window_min_width: int
+    window_min_height: int
+    scale_handle_px: int
+    word_min_px: int
+    playhead_width_px: int
 
 
 class SensitiveConfig(_Strict):
@@ -438,6 +467,7 @@ class AppConfig(_Strict):
     reframe: ReframeConfig
     captions: CaptionsConfig
     hook: HookConfig
+    editor: EditorConfig
     sensitive: SensitiveConfig
     outro: OutroConfig
     encode: EncodeConfig

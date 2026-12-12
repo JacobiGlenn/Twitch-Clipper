@@ -106,6 +106,18 @@ class ColorTokens(_Strict):
     blast_alpha: int
 
 
+class LibraryTokens(_Strict):
+    """Library list sizes. Screens read these instead of hardcoded pixels."""
+
+    page_size: int
+    thumb_width: int
+    thumb_height: int
+    preview_width: int
+    preview_height: int
+    card_min_width: int
+    search_min_width: int
+
+
 class DesignTokens(_Strict):
     """Spacing, type, color, radius, and motion for the desktop window."""
 
@@ -118,6 +130,7 @@ class DesignTokens(_Strict):
     action: ActionTokens
     logo: LogoTokens
     color: ColorTokens
+    library: LibraryTokens
 
 
 @lru_cache(maxsize=1)

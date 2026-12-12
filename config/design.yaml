@@ -85,3 +85,12 @@ color:
   error_border: "#ff6a2a"
   blast: "#ff6a2a"
   blast_alpha: 28
+
+library:
+  page_size: 24
+  thumb_width: 72
+  thumb_height: 128
+  preview_width: 120
+  preview_height: 140
+  card_min_width: 360
+  search_min_width: 180

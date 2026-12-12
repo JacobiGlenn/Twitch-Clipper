@@ -25,7 +25,7 @@ from clipforge.ingest.downloader import YtDlpDownloader, download_cancelled
 from clipforge.ingest.local_file import extract_wav
 from clipforge.ingest.probe import probe_media
 from clipforge.signals.audio import analyze_audio
-from clipforge.signals.hud import score_hud_clip, watch_names
+from clipforge.signals.hud import read_hud_clip, score_hud_clip, watch_names
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,7 @@ class ProbeHit:
     start_s: float
     peak_s: float
     score: float
+    kill_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -224,7 +225,7 @@ def _picture_pass(
         progress("Using the saved look at each minute")
         return cached
     progress("Checking the kill feed and the map each minute")
-    sample = max(0.8, config.scout.picture_s)
+    sample = max(0.8, config.scout.picture_s, min(config.scout.window_s, config.scout.kill_window_s))
     workers = max(1, min(config.scout.parallel, len(hits)))
 
     def one(index: int, hit: ProbeHit) -> ProbeHit:
@@ -233,17 +234,49 @@ def _picture_pass(
         try:
             if not dest.is_file() or dest.stat().st_size < 1000:
                 _copy_span(url, headers, start, sample, dest, config)
-            hud_score = score_hud_clip(dest, hud, names[0] if names else hud.watch_name, config, names=names)
+            reading = read_hud_clip(dest, hud, names[0] if names else hud.watch_name, config, names=names)
+            hud_score = reading.score
+            kill_count = reading.kill_count
         except ClipForgeError as exc:
             if exc.user_message == "Cancelled.":
                 raise
             hud_score = 0.0
-        return ProbeHit(hit.start_s, hit.peak_s, hit.score + hud_score * 3)
+            kill_count = 0
+        scout = config.scout
+        return ProbeHit(
+            hit.start_s,
+            hit.peak_s,
+            hit.score + hud_score * scout.hud_weight + float(kill_count) * scout.kill_weight,
+            kill_count=kill_count,
+        )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         looked = list(pool.map(lambda pair: one(*pair), enumerate(hits)))
-    _store_pictures(cache_dir, config, looked)
-    return looked
+    ranked = _rank_kill_windows(looked, config)
+    _store_pictures(cache_dir, config, ranked)
+    return ranked
+
+
+def _rank_kill_windows(hits: list[ProbeHit], config: AppConfig) -> list[ProbeHit]:
+    """Add kill counts from neighboring minutes inside the 3-minute window."""
+    window = max(0.0, config.scout.kill_window_s)
+    weight = config.scout.kill_weight
+    ranked: list[ProbeHit] = []
+    for hit in hits:
+        nearby = sum(
+            other.kill_count
+            for other in hits
+            if abs(other.peak_s - hit.peak_s) <= window / 2 + 1e-6
+        )
+        ranked.append(
+            ProbeHit(
+                hit.start_s,
+                hit.peak_s,
+                hit.score + float(nearby) * weight,
+                kill_count=hit.kill_count,
+            )
+        )
+    return ranked
 
 
 def _cached_pictures(cache_dir: Path | None, config: AppConfig) -> list[ProbeHit] | None:
@@ -255,7 +288,15 @@ def _cached_pictures(cache_dir: Path | None, config: AppConfig) -> list[ProbeHit
     payload = json.loads(path.read_text(encoding="utf-8"))
     if payload.get("key") != _probe_key(config):
         return None
-    return [ProbeHit(float(item["start_s"]), float(item["peak_s"]), float(item["score"])) for item in payload.get("hits", [])]
+    return [
+        ProbeHit(
+            float(item["start_s"]),
+            float(item["peak_s"]),
+            float(item["score"]),
+            kill_count=int(item.get("kill_count") or 0),
+        )
+        for item in payload.get("hits", [])
+    ]
 
 
 def _store_pictures(cache_dir: Path | None, config: AppConfig, hits: list[ProbeHit]) -> None:
@@ -263,7 +304,10 @@ def _store_pictures(cache_dir: Path | None, config: AppConfig, hits: list[ProbeH
         return
     payload = {
         "key": _probe_key(config),
-        "hits": [{"start_s": hit.start_s, "peak_s": hit.peak_s, "score": hit.score} for hit in hits],
+        "hits": [
+            {"start_s": hit.start_s, "peak_s": hit.peak_s, "score": hit.score, "kill_count": hit.kill_count}
+            for hit in hits
+        ],
     }
     (cache_dir / "pictures.json").write_text(json.dumps(payload), encoding="utf-8")
 
@@ -394,6 +438,9 @@ def _probe_key(config: AppConfig) -> str:
         str(scout.edge_s),
         str(scout.block_s),
         str(scout.picture_s),
+        str(scout.kill_window_s),
+        str(scout.hud_weight),
+        str(scout.kill_weight),
         str(config.sample_rate_hz),
     )
 
@@ -493,7 +540,7 @@ def _fetch_several(
         if hud is not None and score_hud:
             score = score_hud_clip(path, hud, names[0] if names else hud.watch_name, config, names=names)
         scored.append((start, end, path, score))
-    picked = sorted(scored, key=lambda item: item[3] > 0, reverse=True)
+    picked = sorted(scored, key=lambda item: (item[3] > 0, item[3]), reverse=True)
     spans: list[tuple[float, float, float]] = []
     local = 0.0
     kept_paths: list[Path] = []

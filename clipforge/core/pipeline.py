@@ -36,7 +36,7 @@ from clipforge.core.models import (
     WordToken,
 )
 from clipforge.core.util import file_signature, sha1_text
-from clipforge.edit.captions import chunk_words, default_caption_placement, default_hook_placement, write_ass, write_srt
+from clipforge.edit.captions import align_caption_words, chunk_words, default_caption_placement, default_hook_placement, write_ass, write_srt
 from clipforge.edit.deadair import silence_spans, trim_cuts
 from clipforge.edit.edl import apply_output_trim, apply_word_cuts, guard_window, make_edl, shift_edl
 from clipforge.edit.facecam import detect_facecam, load_profile
@@ -61,7 +61,7 @@ from clipforge.select.candidates import length_bounds, select_candidates
 from clipforge.select.llm import judge_json, make_client
 from clipforge.signals.audio import analyze_audio
 from clipforge.signals.fights import apply_game, favor_fights, strongest_spans
-from clipforge.signals.hud import score_hud_clip
+from clipforge.signals.hud import read_hud_clip, score_hud_clip
 from clipforge.signals.chat_signals import chat_series, estimate_lag, shift_earlier
 from clipforge.signals.fuse import combo_series, fuse, pick_peaks
 from clipforge.signals.series import hold_resample, robust_z, samples_for, to_series
@@ -277,19 +277,30 @@ class Pipeline:
                 continue
             fresh.append(candidate)
         kept = fresh
+        kept = sorted(
+            kept,
+            key=lambda item: (item.kill_count, item.hud_score, item.action_score, item.score),
+            reverse=True,
+        )
         if len(kept) > want:
-            ranked_kept = sorted(kept, key=lambda item: item.score, reverse=True)
-            review.extend(item.model_copy(update={"review_only": True}) for item in ranked_kept[want:])
-            kept = sorted(ranked_kept[:want], key=lambda item: item.punchline_ts)
-        if len(kept) < want:
-            for candidate in sorted(review, key=lambda item: item.score, reverse=True):
-                if len(kept) >= want:
-                    break
-                start = self._vod_time(candidate.start)
-                end = self._vod_time(candidate.end)
-                if overlaps(start, end, taken) or any(overlaps(start, end, [(self._vod_time(item.start), self._vod_time(item.end))]) for item in kept):
-                    continue
-                kept.append(candidate.model_copy(update={"review_only": False}))
+            review.extend(item.model_copy(update={"review_only": True}) for item in kept[want:])
+            kept = sorted(kept[:want], key=lambda item: item.punchline_ts)
+
+        def _used(candidate: Candidate) -> bool:
+            return overlaps(self._vod_time(candidate.start), self._vod_time(candidate.end), taken)
+
+        def _kept_overlap(candidate: Candidate, filled: list[Candidate]) -> bool:
+            start = self._vod_time(candidate.start)
+            end = self._vod_time(candidate.end)
+            return any(
+                overlaps(start, end, [(self._vod_time(item.start), self._vod_time(item.end))])
+                for item in filled
+            )
+
+        from clipforge.select.blocks import fill_to_count
+
+        kept = fill_to_count(kept, review, want, overlaps_used=_used, overlaps_kept=_kept_overlap)
+        kept = sorted(kept, key=lambda item: item.punchline_ts)
         if not kept and meta.clip_slug and review:
             chosen = max(review, key=lambda item: item.score)
             kept = [
@@ -370,7 +381,11 @@ class Pipeline:
         tried = {(round(task["candidate"].start, 1), round(task["candidate"].end, 1)) for task in tasks}
         while len({(round(item.source_start_s, 1), round(item.source_end_s, 1)) for item in rendered}) < want and not options.test_one:
             nxt = None
-            for candidate in sorted(review, key=lambda item: item.score, reverse=True):
+            for candidate in sorted(
+                review,
+                key=lambda item: (item.kill_count, item.hud_score, item.action_score, item.score),
+                reverse=True,
+            ):
                 key = (round(candidate.start, 1), round(candidate.end, 1))
                 if key in tried:
                     continue
@@ -463,17 +478,6 @@ class Pipeline:
         """Prefer a stacked kill feed, a cluster of red minimap dots, or the watched name."""
         profile = cfg.games.get(options.game or "")
         hud = profile.hud if profile is not None else None
-        if self._hud_already and tasks:
-            for task in tasks:
-                task["hud_score"] = self._preset_hud
-            tasks = sorted(tasks, key=lambda item: item["candidate"].score, reverse=True)
-            if self._preset_hud > 0:
-                self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
-            else:
-                self._emit(job_id, "select", "No stacked kill feed in these looks. Using the loudest fight.", 1.0)
-            if options.test_one:
-                tasks = tasks[:1]
-            return tasks
         if hud is not None and tasks:
             from clipforge.signals.hud import watch_names
 
@@ -485,20 +489,27 @@ class Pipeline:
                     start, end = 0.0, None
                 else:
                     start, end = float(edl.source_start), float(edl.source_end)
-                task["hud_score"] = score_hud_clip(
+                reading = read_hud_clip(
                     Path(task["media"]), hud, name, cfg, start_s=start, end_s=end, names=extra_names
+                )
+                task["hud_score"] = reading.score
+                task["kill_count"] = reading.kill_count
+                task["candidate"] = task["candidate"].model_copy(
+                    update={"hud_score": reading.score, "kill_count": reading.kill_count}
                 )
             from clipforge.select.candidates import vary_rank
 
             ranked = vary_rank(
                 tasks,
-                lambda item: item["hud_score"] * 100 + item["candidate"].score,
+                lambda item: item.get("kill_count", 0) * cfg.scoring.kill_rank_weight
+                + item["hud_score"] * cfg.scoring.hud_rank_weight
+                + item["candidate"].score,
                 cfg.selection.score_jitter,
                 getattr(self, "_pick_seed", 0),
             )
-            visible = [item for item in ranked if item["hud_score"] > 0]
-            quiet = [item for item in ranked if item["hud_score"] <= 0]
-            tasks = visible + quiet
+            visible = [item for item in ranked if item["hud_score"] > 0 or item.get("kill_count", 0) > 0]
+            quiet = [item for item in ranked if item not in visible]
+            tasks = visible + quiet if visible else quiet
             best = tasks[0]["hud_score"] if tasks else 0
             if best > 0:
                 self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
@@ -523,7 +534,7 @@ class Pipeline:
         ensure_free_space(Path(request.destination), needed, cfg, full_download=False)
         cfg.whisper.beam_size = cfg.scout.beam_size
         cfg.whisper.model = cfg.scout.whisper_model
-        self._start_warmup(cfg)
+        self._start_warmup(cfg, request)
         cfg.encode.measure_loudness = cfg.scout.measure_loudness
         cfg.encode.concat_copy = cfg.scout.concat_copy
         shared = cfg.output.shared
@@ -782,6 +793,9 @@ class Pipeline:
         return features, transcript, bundle, duration
 
     def _transcript(self, options, wav: Path, raw: dict, duration: float, cfg: AppConfig, warnings: list[str]) -> Transcript:
+        if not self._needs_transcript(options):
+            log_event(logger(), "transcript_skipped", reason="captions_off")
+            return Transcript(words=[], language=cfg.whisper.language, source="skipped")
         cached = self._transcript_cache
         source_transcript = Path(options.transcript_path) if options.transcript_path else cached
         transcript_ready = source_transcript is not None and source_transcript.is_file()
@@ -844,6 +858,8 @@ class Pipeline:
         features["speech_energy"] = speech
         features["combo"] = hold_resample(raw.get("combo", np.zeros(1)), count)
         features["fused"] = hold_resample(raw.get("fused", np.zeros(1)), count)
+        if "audio_burst" in raw:
+            features["audio_burst"] = hold_resample(raw["audio_burst"], count)
         return features
 
     def _select(self, features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache: Cache):
@@ -920,7 +936,7 @@ class Pipeline:
             if flag.action_taken == "cut":
                 cuts.extend(cut_ranges([flag], cfg))
         edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts, min_len)
-        remapped = remap_words(words, edl)
+        remapped = align_caption_words(remap_words(words, edl), cfg, edl.duration_s)
         output_flags = []
         for flag in flags:
             start = source_to_output(flag.start, edl)
@@ -984,6 +1000,7 @@ class Pipeline:
                 files={},
                 words=task["words"],
                 clip_length_s=edl.duration_s,
+                captions_enabled=request.options.captions_enabled,
             )
             self._platform_counts[platform] = self._platform_counts.get(platform, 0) + 1
             paths = write_clip_files(
@@ -1120,13 +1137,24 @@ class Pipeline:
             )
         return rendered, thumbs
 
-    def _start_warmup(self, cfg: AppConfig) -> None:
+    def _needs_transcript(self, options) -> bool:
+        """Whisper is required for burned captions, a provided file is handled separately, and the LLM reads speech."""
+        if options.transcript_path:
+            return True
+        if options.captions_enabled:
+            return True
+        if (options.llm_provider or "off") != "off":
+            return True
+        return False
+
+    def _start_warmup(self, cfg: AppConfig, request: JobRequest | None = None) -> None:
         """Load Whisper and prove the encoder while the VOD is being listened to."""
         from clipforge.signals.whisper_backend import warm_whisper
 
         if self._warmup_pool is None:
             self._warmup_pool = ThreadPoolExecutor(max_workers=2)
-        if self._whisper_future is None:
+        wants_whisper = request is None or self._needs_transcript(request.options)
+        if wants_whisper and self._whisper_future is None:
             self._whisper_future = self._warmup_pool.submit(warm_whisper, cfg)
         if self._encoder_future is None:
             self._encoder_future = self._warmup_pool.submit(choose_encoder, cfg)
@@ -1456,7 +1484,7 @@ def apply_clip_edit(config: AppConfig, metadata: ClipMetadata, edl: EDL, layout:
         spans.append((max(0.0, word.start - pad), word.end + pad))
     if spans:
         edl = apply_word_cuts(edl, spans)
-    metadata.words = remap_words(source_words, edl)
+    metadata.words = align_caption_words(remap_words(source_words, edl), config, edl.duration_s)
     if edit.hook_title:
         metadata.hook_title = edit.hook_title
     if edit.layout:
@@ -1528,7 +1556,11 @@ def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata
     srt = metadata_path.with_suffix(".srt")
     preset = config.platforms[metadata.platform]
     style = config.caption_styles[preset.caption_style]
-    chunks = chunk_words(metadata.words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
+    captions_on = metadata.captions_enabled
+    if metadata.edit is not None and metadata.edit.captions_enabled is not None:
+        captions_on = bool(metadata.edit.captions_enabled)
+    caption_words = metadata.words if captions_on else []
+    chunks = chunk_words(caption_words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
     write_srt(chunks, srt)
     ass_path = srt.with_suffix(".ass")
     caption = metadata.edit.caption if metadata.edit and metadata.edit.caption else default_caption_placement(config)
@@ -1591,7 +1623,8 @@ def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata
         body_s=edl.duration_s,
         outro_s=metadata.outro_length_s,
         caption_y_fraction=caption.y_fraction,
-        words=metadata.words,
+        words=metadata.words if captions_on else None,
+        skip_captions=not captions_on,
     )
     if problems:
         raise ValidationFailed("; ".join(problems))

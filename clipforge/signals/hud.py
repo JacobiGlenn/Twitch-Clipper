@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,16 @@ from clipforge.core.logging import log_event, logger
 
 _CROP_W = 160
 _CROP_H = 120
+
+
+@dataclass(frozen=True)
+class HudReading:
+    """Kill-feed reading for one clip or minute sample."""
+
+    score: float
+    kill_count: int
+    peak_skulls: int
+    peak_rows: int
 
 
 def count_skulls(image: np.ndarray) -> int:
@@ -137,7 +148,7 @@ def _name_hit(text: str, name: str) -> bool:
     return False
 
 
-def score_hud_clip(
+def read_hud_clip(
     path: Path,
     hud: HudConfig,
     watch_name: str,
@@ -146,17 +157,22 @@ def score_hud_clip(
     start_s: float = 0,
     end_s: float | None = None,
     names: list[str] | None = None,
-) -> float:
-    """Highest fight score in the clip. Rows, red dots, then the name bonus once."""
+) -> HudReading:
+    """Read skulls, kill-feed rows, and a fight score across the sampled frames."""
     wanted = watch_names(*(names if names is not None else [watch_name]))
     try:
         raw = _read_corners(path, hud, config, start_s=start_s, end_s=end_s)
     except Exception:
         log_event(logger(), "hud_read_failed", path=path.name)
-        return 0.0
+        return HudReading(0.0, 0, 0, 0)
     best = 0.0
     best_feed: np.ndarray | None = None
     busiest = -1
+    peak_skulls = 0
+    peak_rows = 0
+    kill_count = 0
+    previous_skulls = 0
+    named = False
     frame_bytes = _CROP_W * 2 * _CROP_H * 3
     for offset in range(0, len(raw) - frame_bytes + 1, frame_bytes):
         frame = np.frombuffer(raw[offset : offset + frame_bytes], dtype=np.uint8).reshape(_CROP_H, _CROP_W * 2, 3)
@@ -170,6 +186,11 @@ def score_hud_clip(
             count_red_dots(right, area_min=hud.red_area_min, area_max=hud.red_area_max),
         )
         skulls = max(count_skulls(left), count_skulls(right))
+        if skulls > previous_skulls:
+            kill_count += skulls - previous_skulls
+        previous_skulls = skulls
+        peak_skulls = max(peak_skulls, skulls)
+        peak_rows = max(peak_rows, rows)
         score = 0.0
         if rows >= hud.kill_rows_min:
             score += float(rows)
@@ -182,12 +203,36 @@ def score_hud_clip(
         if rows > busiest:
             busiest = rows
             best_feed = left if left_rows >= right_rows else right
+    best += float(kill_count) * hud.kill_event_bonus
+    if peak_skulls >= 2 or peak_rows >= 3:
+        best += hud.multi_kill_bonus
+    if peak_skulls >= 5 or peak_rows >= 5:
+        best += hud.ace_bonus
     if best_feed is not None and wanted:
         text = _ocr_text(np.ascontiguousarray(best_feed))
         if any(_name_hit(text, item) for item in wanted):
+            named = True
             best += hud.name_bonus
             log_event(logger(), "hud_name", matched=True)
-    return best
+    if named and (peak_skulls >= 1 or peak_rows >= hud.kill_rows_min):
+        best += hud.clutch_bonus
+    return HudReading(best, kill_count, peak_skulls, peak_rows)
+
+
+def score_hud_clip(
+    path: Path,
+    hud: HudConfig,
+    watch_name: str,
+    config: AppConfig,
+    *,
+    start_s: float = 0,
+    end_s: float | None = None,
+    names: list[str] | None = None,
+) -> float:
+    """Highest fight score in the clip. Rows, skulls, kill count, then the name bonus."""
+    return read_hud_clip(
+        path, hud, watch_name, config, start_s=start_s, end_s=end_s, names=names
+    ).score
 
 
 def _read_corners(path: Path, hud: HudConfig, config: AppConfig, *, start_s: float, end_s: float | None) -> bytes:

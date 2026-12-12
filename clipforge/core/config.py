@@ -166,10 +166,15 @@ class ScoringWeights(_Strict):
     standalone: float
     rewatch: float
     technical: float
+    action: float = 0.0
 
 
 class ScoringConfig(_Strict):
     weights: ScoringWeights
+    commentary_only_scale: float = 1.0
+    kill_rank_weight: float = 0.0
+    hud_rank_weight: float = 1.0
+    action_burst_floor: float = 0.25
 
 
 class CategoriesConfig(_Strict):
@@ -209,6 +214,8 @@ class CaptionsConfig(_Strict):
     x_fraction: float
     scale: float
     hold_gap_s: float
+    lead_s: float = 0.0
+    lag_s: float = 0.0
 
 
 class HookConfig(_Strict):
@@ -415,6 +422,10 @@ class HudConfig(_Strict):
     kill_rows_min: int = 2
     skull_min: int = 1
     skull_bonus: float = 2
+    kill_event_bonus: float = 4
+    multi_kill_bonus: float = 6
+    ace_bonus: float = 10
+    clutch_bonus: float = 4
     red_dots_min: int = 2
     red_area_min: float = 0.0015
     red_area_max: float = 0.05
@@ -442,6 +453,7 @@ class GameProfile(_Strict):
     hook_fallback: str | None = None
     favor_fights: bool = False
     weights: dict[str, float] = Field(default_factory=dict)
+    scoring_weights: dict[str, float] = Field(default_factory=dict)
     hud: HudConfig | None = None
     caption_y_fraction: float | None = None
 
@@ -467,6 +479,9 @@ class ScoutConfig(_Strict):
     block_max_s: float = 180
     spares: int = 4
     picture_s: float = 2
+    kill_window_s: float = 180
+    hud_weight: float = 3
+    kill_weight: float = 8
 
 
 class GuiConfig(_Strict):

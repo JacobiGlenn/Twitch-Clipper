@@ -137,6 +137,11 @@ scoring:
     standalone: 0.15
     rewatch: 0.10
     technical: 0.10
+    action: 0.0
+  commentary_only_scale: 0.35
+  kill_rank_weight: 18
+  hud_rank_weight: 100
+  action_burst_floor: 0.25
 
 categories:
   fallback: shock_surprise
@@ -189,7 +194,9 @@ captions:
   y_fraction: 0.60
   x_fraction: 0.50
   scale: 1.0
-  hold_gap_s: 0.5
+  hold_gap_s: 0.28
+  lead_s: 0.12
+  lag_s: 0.0
 
 hook:
   words: 3
@@ -394,13 +401,25 @@ games:
       sample_s: 0.5
       kill_rows_min: 2
       skull_min: 1
-      skull_bonus: 2
+      skull_bonus: 8
+      kill_event_bonus: 6
+      multi_kill_bonus: 10
+      ace_bonus: 18
+      clutch_bonus: 8
       red_dots_min: 2
       red_area_min: 0.0015
       red_area_max: 0.05
       name_bonus: 6
       watch_name: ob1cobi
     caption_y_fraction: 0.73
+    scoring_weights:
+      hook: 0.12
+      payoff: 0.18
+      emotion: 0.10
+      standalone: 0.03
+      rewatch: 0.08
+      technical: 0.07
+      action: 0.42
 
 gui:
   default_game: valorant
@@ -446,7 +465,10 @@ scout:
   block_s: 60
   block_max_s: 180
   spares: 4
-  picture_s: 2
+  picture_s: 12
+  kill_window_s: 180
+  hud_weight: 8
+  kill_weight: 16
 
 output:
   filename: "{streamer}_stream{vod_id}_{n}.mp4"

@@ -10,6 +10,21 @@ from clipforge.core.paths import assets_dir
 from clipforge.core.util import ass_escape, ass_timestamp, srt_timestamp
 
 
+def align_caption_words(words: list[WordToken], config: AppConfig, duration_s: float | None = None) -> list[WordToken]:
+    """Shift word times onto the spoken audio. Whisper often starts a word late."""
+    lead = max(0.0, config.captions.lead_s)
+    lag = config.captions.lag_s
+    aligned: list[WordToken] = []
+    for word in words:
+        start = max(0.0, word.start - lead + lag)
+        end = max(start + 0.04, word.end - lead + lag)
+        if duration_s is not None:
+            start = min(start, max(0.0, duration_s))
+            end = min(max(end, start + 0.04), max(duration_s, start + 0.04))
+        aligned.append(word.model_copy(update={"start": start, "end": end}))
+    return aligned
+
+
 def chunk_words(words: list[WordToken], max_words: int, max_lines: int, max_chars: int) -> list[list[WordToken]]:
     """Group words into chunks that fit the line budget. Break after punctuation when possible."""
     chunks: list[list[WordToken]] = []

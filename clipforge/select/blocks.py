@@ -119,6 +119,31 @@ def remember_clip(dirname: str, vod_id: str, start: float, end: float, mp4: Path
     path.write_text(json.dumps(rows), encoding="utf-8")
 
 
+def fill_to_count(
+    kept: list[Candidate],
+    review: list[Candidate],
+    want: int,
+    *,
+    overlaps_used,
+    overlaps_kept,
+) -> list[Candidate]:
+    """Promote the next-best review windows until the requested count is met."""
+    if want <= 0 or len(kept) >= want:
+        return kept
+    filled = list(kept)
+    for candidate in sorted(
+        review,
+        key=lambda item: (item.kill_count, item.hud_score, item.action_score, item.score),
+        reverse=True,
+    ):
+        if len(filled) >= want:
+            break
+        if overlaps_used(candidate) or overlaps_kept(candidate, filled):
+            continue
+        filled.append(candidate.model_copy(update={"review_only": False}))
+    return filled
+
+
 def bind_candidates(
     items: list[Candidate],
     spans: list[tuple[float, float, float]],

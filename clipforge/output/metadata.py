@@ -24,6 +24,7 @@ def build_metadata(
     files: dict[str, str],
     words: list[WordToken] | None = None,
     clip_length_s: float | None = None,
+    captions_enabled: bool = True,
 ) -> ClipMetadata:
     """Assemble the JSON record that sits beside the mp4."""
     preset = config.platforms[platform]
@@ -66,6 +67,7 @@ def build_metadata(
         llm_used=judgement.llm_used,
         confidence=virality.confidence if virality else "heuristic",
         words=words or [],
+        captions_enabled=captions_enabled,
         files=files,
     )
 

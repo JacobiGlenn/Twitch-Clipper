@@ -436,7 +436,7 @@ class ReviewView(QWidget):
         hook = edit.hook or default_hook_placement(self.config)
         caption_text = " ".join(word.text for word in metadata.words[:4]) or "Captions"
         self.player.canvas.set_placements(caption, hook, metadata.hook_title, caption_text)
-        captions_on = True
+        captions_on = bool(metadata.captions_enabled)
         edit_raw = raw.get("edit") if isinstance(raw.get("edit"), dict) else {}
         if "captions_enabled" in edit_raw:
             captions_on = bool(edit_raw.get("captions_enabled"))

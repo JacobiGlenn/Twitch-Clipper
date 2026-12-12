@@ -313,6 +313,7 @@ class ClipEdit(BaseModel):
     trim_end_s: float | None = None
     cut_word_indices: list[int] = Field(default_factory=list)
     platforms: list[str] = Field(default_factory=list)
+    captions_enabled: bool | None = None
     background_music: bool = False
     music_level: float | None = None
     source_audio_level: float | None = None
@@ -357,6 +358,9 @@ class Candidate(BaseModel):
     silence_fraction: float = 0
     static_fraction: float = 0
     reject_reason: str | None = None
+    action_score: float = 0
+    hud_score: float = 0
+    kill_count: int = 0
 
 
 class ClipMetadata(BaseModel):
@@ -389,6 +393,7 @@ class ClipMetadata(BaseModel):
     llm_used: bool = False
     confidence: str = "heuristic"
     words: list[WordToken] = Field(default_factory=list)
+    captions_enabled: bool = True
     files: dict[str, str] = Field(default_factory=dict)
     edit: ClipEdit | None = None
     music_track: str | None = None

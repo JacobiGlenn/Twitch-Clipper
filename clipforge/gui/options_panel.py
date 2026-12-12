@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from clipforge.core.config import AppConfig
+from clipforge.gui.music_panel import MusicPanel
 
 _MODES = (
     ("Fast — only the good parts", "smart_skim"),
@@ -73,6 +74,7 @@ class OptionsPanel(QWidget):
             self.llm.addItem(label, value)
         self.streamer = QLineEdit()
         self.streamer.setPlaceholderText("Only needed for a video file")
+        self.music = MusicPanel()
         form.addRow("How to fetch", self.mode)
         for key, box in self.platforms.items():
             form.addRow(_PLATFORM_LABELS.get(key, key), box)
@@ -85,6 +87,7 @@ class OptionsPanel(QWidget):
         form.addRow("End card length", self.outro_seconds)
         form.addRow("AI judge", self.llm)
         form.addRow("Streamer", self.streamer)
+        form.addRow(self.music)
 
     def selected_platforms(self) -> list[str]:
         """Checked platform keys."""

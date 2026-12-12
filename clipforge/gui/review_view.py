@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from clipforge.core.config import AppConfig
 from clipforge.core.models import ClipEdit, ClipMetadata, WordToken
 from clipforge.edit.captions import default_caption_placement, default_hook_placement
+from clipforge.gui.music_panel import MusicPanel
 from clipforge.gui.player import PreviewPlayer
 
 
@@ -114,6 +115,8 @@ class ReviewView(QWidget):
         inspector.addWidget(self.layout_pick)
         inspector.addWidget(platforms_label)
         inspector.addLayout(platform_box)
+        self.music = MusicPanel()
+        inspector.addWidget(self.music)
         inspector.addWidget(hint)
         inspector.addStretch(1)
         body.addWidget(self.list)
@@ -182,6 +185,9 @@ class ReviewView(QWidget):
             trim_end_s=self.player.timeline.trim_end,
             cut_word_indices=sorted(self.player.timeline.cut),
             platforms=platforms,
+            background_music=self.music.enabled.isChecked(),
+            music_level=self.music.music_gain(),
+            source_audio_level=self.music.source_gain(),
         )
 
     def save_edit(self) -> Path | None:
@@ -257,6 +263,12 @@ class ReviewView(QWidget):
             else:
                 box.setChecked(True)
             box.blockSignals(False)
+        self.music.enabled.setChecked(bool(edit.background_music))
+        if edit.music_level is not None:
+            self.music.music_level.setValue(int(round(edit.music_level * 100)))
+        if edit.source_audio_level is not None:
+            self.music.source_level.setValue(int(round(edit.source_audio_level * 100)))
+        self.music.show_credit(metadata.music_attribution or "")
 
     def _sync_caption_text(self, seconds: float) -> None:
         words = [word.text for word in self._dirty_words if word.start <= seconds <= word.end + self.config.captions.hold_gap_s]

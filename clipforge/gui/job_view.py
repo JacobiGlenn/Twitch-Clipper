@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from clipforge.core.config import AppConfig, ProgressUiStep
 from clipforge.core.events import ProgressEvent
+from clipforge.gui.widgets import StatusChip
 
 _STAGE = {
     "ingest": "Getting the video",
@@ -70,6 +71,7 @@ class JobView(QWidget):
         self.back_button = QPushButton("Back")
         self.back_button.setObjectName("textButton")
         self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.status_chip = StatusChip("Idle")
         self.stage = QLabel("Starting")
         self.stage.setObjectName("stageTitle")
         self.stage.setWordWrap(True)
@@ -118,6 +120,7 @@ class JobView(QWidget):
         actions.addStretch(1)
         actions.addWidget(self.folder_button)
         layout.addWidget(self.back_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.status_chip, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.stage)
         layout.addWidget(self.detail)
         layout.addWidget(self.elapsed)
@@ -131,6 +134,8 @@ class JobView(QWidget):
         self.back_button.clicked.connect(self.back.emit)
         self.review_button.clicked.connect(self.open_review.emit)
         self.folder_button.clicked.connect(self.open_folder.emit)
+        self._set_end_actions(False)
+        self.status_chip.set_tone("idle", "Idle")
         self._paint_checklist()
 
     def reset(self) -> None:
@@ -148,6 +153,8 @@ class JobView(QWidget):
         self.clip_hint.show()
         self.log.clear()
         self.cancel_button.setEnabled(True)
+        self._set_end_actions(False)
+        self.status_chip.set_tone("running", "Working")
         self._paint_checklist()
 
     def set_elapsed(self, seconds: float, eta_seconds: float | None = None, eta_label: str | None = None) -> None:
@@ -168,6 +175,7 @@ class JobView(QWidget):
                 break
         self.stage.setText(title)
         self.detail.setText(event.message)
+        self.status_chip.set_tone("running", "Working")
         overall = event.overall
         if overall is None:
             overall = self._fallback_overall(event.stage, event.fraction)
@@ -196,7 +204,34 @@ class JobView(QWidget):
         self.bar.setValue(1000)
         self._eta_label = None
         self._step_status = {step.key: "done" for step in self._steps}
+        self.status_chip.set_tone("done", "Done")
+        self.stage.setText("Done")
+        self._set_end_actions(True)
+        self.cancel_button.setEnabled(False)
         self._paint_checklist()
+
+    def mark_failed(self, message: str) -> None:
+        """Show a failed end state. The run does not continue from here."""
+        self.status_chip.set_tone("failed", "Failed")
+        self.stage.setText("Failed")
+        self.detail.setText(message)
+        self.cancel_button.setEnabled(False)
+        self._set_end_actions(False)
+        self._paint_checklist()
+
+    def mark_cancelled(self) -> None:
+        """Show a cancelled end state."""
+        self.status_chip.set_tone("failed", "Cancelled")
+        self.stage.setText("Cancelled")
+        self.detail.setText("Nothing else will be made.")
+        self.cancel_button.setEnabled(False)
+        self._set_end_actions(False)
+        self._paint_checklist()
+
+    def _set_end_actions(self, ready: bool) -> None:
+        """Look at the clips and Show the folder only work after a successful end."""
+        self.review_button.setEnabled(ready)
+        self.folder_button.setEnabled(ready)
 
     def _fallback_overall(self, stage: str, fraction: float) -> float:
         total = sum(self._weights.values()) or 1.0

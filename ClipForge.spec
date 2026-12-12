@@ -68,7 +68,7 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name='ClipForge.app',
-    icon=None,
+    icon='assets/brand/ClipForge.icns',
     bundle_identifier='com.jacobiglenn.clipforge',
     version=_version,
     info_plist={

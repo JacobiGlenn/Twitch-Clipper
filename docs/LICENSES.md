@@ -7,8 +7,10 @@ ClipForge itself is MIT. See `LICENSE`.
 | Asset | License | Where |
 |---|---|---|
 | Lato Regular and Lato Bold | SIL Open Font License 1.1 | `assets/fonts/`, full text in `assets/fonts/OFL.txt` |
+| Bebas Neue Regular | SIL Open Font License 1.1 | `assets/fonts/BebasNeue-Regular.ttf`, license `assets/fonts/OFL-BebasNeue.txt` |
+| Atkinson Hyperlegible Regular and Bold | SIL Open Font License 1.1 | `assets/fonts/`, license `assets/fonts/OFL-AtkinsonHyperlegible.txt` |
 
-Lato is used only for burned-in captions and the outro card. The font files are unmodified.
+Lato is used only for burned-in captions and the outro card. Bebas Neue is the desktop display face. Atkinson Hyperlegible is the desktop reading face. The font files are unmodified. The in-app logo word is set in the system Times New Roman, or a metric-compatible fallback, and is not a bundled font file.
 
 ## Not bundled
 

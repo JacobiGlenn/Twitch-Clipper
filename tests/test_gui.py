@@ -109,7 +109,8 @@ def test_empty_and_error_copy(tmp_path, app_config) -> None:
     assert "Paste a Twitch link" in window.banner.text()
     window._failed("That VOD is private or expired.")
     assert window.banner.text() == "That VOD is private or expired."
-    assert window.stack.currentWidget() is window.home_page
+    assert window.stack.currentWidget() is window.job_page
+    assert window.job_view.status_chip.text() == "Failed"
 
 
 def test_results_fill_from_pipeline_events(tmp_path, app_config) -> None:

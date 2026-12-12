@@ -71,8 +71,8 @@ class _CardFrame(QFrame):
             self.meta.setText(f"{card.duration_s:.0f} s")
         else:
             self.meta.setText("Rendering")
-        labels = [config.gui.platform_labels.get(key, key) for key in card.platforms]
-        self.badges.setText("  ·  ".join(labels) if labels else "")
+        self.badges.setText("")
+        self.badges.hide()
         if card.thumb:
             pixmap = QPixmap(card.thumb)
             if not pixmap.isNull():

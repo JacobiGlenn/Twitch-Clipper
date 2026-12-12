@@ -37,12 +37,18 @@ from clipforge.gui.confirm_view import ConfirmView
 from clipforge.feedback.store import FeedbackStore
 from clipforge.gui.drop_zone import DropZone
 from clipforge.gui.feedback_review import FeedbackReviewView
+from clipforge.gui.fonts import load_ui_fonts
 from clipforge.gui.job_view import JobView
+from clipforge.gui.library_view import LibraryView
+from clipforge.gui.logo import logo_pixmap
 from clipforge.gui.options_panel import OptionsPanel
 from clipforge.gui.overview_view import OverviewView
 from clipforge.gui.results_grid import ResultsGrid
 from clipforge.gui.review_view import ReviewView
+from clipforge.gui.shell import AppShell
 from clipforge.gui.theme import style_sheet
+from clipforge.gui.tokens import load_tokens
+from clipforge.gui.widgets import BlastField
 
 
 class _RunThread(QThread):
@@ -109,14 +115,25 @@ class MainWindow(QMainWindow):
             max(config.gui.window_min_width, config.editor.window_min_width),
             max(config.gui.window_min_height, config.editor.window_min_height),
         )
+        load_ui_fonts()
         self.setStyleSheet(style_sheet())
+        self.setWindowIcon(logo_pixmap(load_tokens().logo.header_px * 2))
         self.destination: Path | None = None
         self.file_paths: list[str] = []
         self._thread: _RunThread | None = None
         self._started = 0.0
         self._first_run = False
         self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
+        self.shell = AppShell()
+        self.version_eyebrow = self.shell.header.version_eyebrow
+        root = BlastField()
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(self.shell)
+        root_layout.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+        self.shell.tabs.changed.connect(self._on_tab)
         self._clock = QTimer(self)
         self._clock.setInterval(config.gui.clock_interval_ms)
         self._clock.timeout.connect(self._tick)
@@ -143,6 +160,11 @@ class MainWindow(QMainWindow):
         self.overview.export_requested.connect(self._export_files)
         self.overview_page = self.overview
         self.stack.addWidget(self.overview_page)
+        self.library = LibraryView(config)
+        self.library.open_folder.connect(self._open_destination)
+        self.library.download_requested.connect(self._download_library_item)
+        self.library_page = self.library
+        self.stack.addWidget(self.library_page)
         if not skip_wizard:
             settings = load_settings(config)
             self._first_run = not settings.wizard_done and not settings.destination
@@ -166,10 +188,6 @@ class MainWindow(QMainWindow):
         col = QVBoxLayout(column)
         col.setSpacing(12)
         col.setContentsMargins(0, 0, 0, 0)
-        self.version_eyebrow = QLabel(__version__)
-        self.version_eyebrow.setObjectName("eyebrow")
-        hero = QLabel("ClipForge")
-        hero.setObjectName("hero")
         hint = QLabel("Paste a Twitch link or drop a video. ClipForge finds the moments, adds captions, and saves vertical clips. Nothing is posted.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
@@ -277,8 +295,6 @@ class MainWindow(QMainWindow):
         results_head.addWidget(self.export_button)
         results_head.addWidget(self.folder_button)
         self.results = ResultsGrid(self.config)
-        col.addWidget(self.version_eyebrow)
-        col.addWidget(hero)
         col.addWidget(hint)
         col.addWidget(self.first_run)
         col.addWidget(self.banner)
@@ -393,6 +409,8 @@ class MainWindow(QMainWindow):
             self._show_error(f"Cannot write to {path}. Pick another folder.")
             return
         self.destination = path
+        if hasattr(self, "library"):
+            self.library.set_destination(path)
         free = shutil.disk_usage(path).free
         self._path_full = "Saves to Files" if path == default_files_dir() else f"Saves to {path}"
         self.path_chip.setToolTip(str(path))
@@ -478,13 +496,29 @@ class MainWindow(QMainWindow):
             f"ClipForge {__version__}\nMain author: Jacobi Glenn\nGitHub: JacobiGlenn",
         )
 
+    def _on_tab(self, key: str) -> None:
+        """Show the page for a top-level tab."""
+        if key == "working":
+            self.stack.setCurrentWidget(self.job_page)
+            return
+        if key == "library":
+            if self.destination is not None:
+                self.library.set_destination(self.destination)
+            else:
+                self.library.reload()
+            self.stack.setCurrentWidget(self.library_page)
+            return
+        self._back_home()
+
     def _back_home(self) -> None:
         if hasattr(self, "_preview_token"):
             self._preview_token += 1
         self._refresh_feedback_prompt()
+        self.shell.tabs.select("create")
         self.stack.setCurrentWidget(self.home_page)
 
     def _show_progress(self) -> None:
+        self.shell.tabs.select("working")
         self.stack.setCurrentWidget(self.job_page)
 
     def _show_feedback_review(self) -> None:
@@ -639,6 +673,8 @@ class MainWindow(QMainWindow):
         self._clock.start()
         self.watch.show()
         self.cancel_home.show()
+        self.shell.tabs.select("working")
+        self.stack.setCurrentWidget(self.job_page)
         self.start.setEnabled(False)
         self.test_one.setEnabled(False)
         settings = load_settings(self.config)
@@ -687,15 +723,15 @@ class MainWindow(QMainWindow):
         self.cancel_home.setEnabled(True)
         self._refresh_start()
         if message == "Cancelled.":
-            self.job_view.stage.setText("Cancelled")
-            self.job_view.detail.setText("Nothing else will be made.")
+            self.job_view.mark_cancelled()
             self.results.set_empty_text("The run was cancelled. Paste a link when you want to try again.")
-            self.stack.setCurrentWidget(self.home_page)
+            self.shell.tabs.select("working")
+            self.stack.setCurrentWidget(self.job_page)
             return
-        self.job_view.stage.setText("Stopped")
-        self.job_view.detail.setText(message)
+        self.job_view.mark_failed(message)
         self._show_error(message)
-        self.stack.setCurrentWidget(self.home_page)
+        self.shell.tabs.select("working")
+        self.stack.setCurrentWidget(self.job_page)
 
     def _rerender_captions(self, metadata_path: str) -> None:
         """Re-encode the open clip with the editor overrides."""
@@ -735,8 +771,9 @@ class MainWindow(QMainWindow):
         self._clock.stop()
         elapsed = time.monotonic() - self._started
         self.job_view.mark_done()
-        self.job_view.stage.setText("Done")
-        self.job_view.detail.setText("The clips are in ClipForge Videos, in a folder for each platform.")
+        self.job_view.detail.setText("The clips are in ClipForge Videos.")
+        if self.destination is not None:
+            self.library.set_destination(self.destination)
         self.job_view.set_elapsed(elapsed)
         self.job_view.cancel_button.setEnabled(False)
         self.cancel_home.hide()
@@ -755,6 +792,18 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.overview_page)
         else:
             self.stack.setCurrentWidget(self.home_page)
+
+    def _download_library_item(self, video: str) -> None:
+        """Copy one library clip to a folder the user picks."""
+        source = Path(video)
+        if not source.is_file():
+            self.library.toast.show_message("That clip file is missing.")
+            return
+        chosen = QFileDialog.getExistingDirectory(self, "Download clip", str(self.destination or Path.home()))
+        if not chosen:
+            return
+        shutil.copy2(source, Path(chosen) / source.name)
+        self.library.toast.show_message(f"Downloaded {source.name}.")
 
     def _export_selected(self) -> None:
         chosen = self.results.selected()
@@ -814,10 +863,15 @@ def launch(config: AppConfig | None = None) -> None:
 
     app = QApplication.instance() or QApplication(sys.argv)
     from clipforge.core.paths import purge_stale_cache
+    from clipforge.gui.fonts import load_ui_fonts
+    from clipforge.gui.logo import logo_pixmap
+    from clipforge.gui.tokens import load_tokens
 
     loaded = config or load_config()
     purge_stale_cache(loaded.paths.settings_dirname, loaded.paths.cache_keep_s)
+    load_ui_fonts()
     app.setStyleSheet(style_sheet())
+    app.setWindowIcon(logo_pixmap(load_tokens().logo.icon_px))
     window = MainWindow(loaded)
     window.show()
     app.exec()

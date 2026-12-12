@@ -202,7 +202,10 @@ def test_overview_view_lists_clips_and_edits_hook(app_config, run_dir) -> None:
     tile = view.tile(1)
     assert tile is not None
     assert tile.hook.text() == "Big Play Here"
-    assert "TikTok" in tile.badges.text() and "Reels" in tile.badges.text()
+    assert tile.badges.text() == ""
+    assert tile.keep.text() == "Keep"
+    assert tile.download.accessibleName() == "Download"
+    assert tile.download.toolTip() == "Download"
     assert tile.score.text() == "8.4"
     rendered: list[str] = []
     view.rerender_requested.connect(rendered.append)

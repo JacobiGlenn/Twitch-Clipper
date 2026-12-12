@@ -7,7 +7,6 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -96,16 +95,7 @@ class ReviewView(QWidget):
         self.layout_pick.addItem("Gameplay", "blur_fill")
         self.layout_pick.addItem("Facecam + gameplay", "stack")
         self.layout_pick.addItem("Follow the action", "smart_pan")
-        platforms_label = QLabel("Platforms")
-        platforms_label.setObjectName("hint")
         self.platforms: dict[str, QCheckBox] = {}
-        platform_box = QVBoxLayout()
-        for key, preset in config.platforms.items():
-            box = QCheckBox(key.replace("_", " "))
-            box.setChecked(True)
-            box.toggled.connect(self._platforms_changed)
-            self.platforms[key] = box
-            platform_box.addWidget(box)
         hint = QLabel("Drag captions or the hook on the preview. Click a word on the timeline to cut it. Drag the orange handles to trim.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
@@ -118,8 +108,6 @@ class ReviewView(QWidget):
         inspector.addWidget(self.pan)
         inspector.addWidget(layout_label)
         inspector.addWidget(self.layout_pick)
-        inspector.addWidget(platforms_label)
-        inspector.addLayout(platform_box)
         self.music = MusicPanel()
         inspector.addWidget(self.music)
         inspector.addWidget(hint)
@@ -167,7 +155,7 @@ class ReviewView(QWidget):
                 continue
             if not payload.get("files", {}).get("mp4"):
                 continue
-            label = f"{payload.get('clip_id', path.stem)} · {payload.get('platform', path.parent.name)}"
+            label = str(payload.get("hook_title") or payload.get("clip_id") or path.stem)
             item = QListWidgetItem(str(label))
             item.setData(Qt.ItemDataRole.UserRole, str(path))
             item.setToolTip(path.name)
@@ -183,7 +171,10 @@ class ReviewView(QWidget):
 
     def collect_edit(self) -> ClipEdit:
         """Read the editor controls into a ClipEdit."""
-        platforms = [key for key, box in self.platforms.items() if box.isChecked()]
+        if self._metadata is not None:
+            platforms = [self._metadata.platform]
+        else:
+            platforms = []
         hook = self.hook_edit.text().strip()
         words = hook.split()
         hook_title = " ".join(words) if len(words) == 3 else None
@@ -269,13 +260,6 @@ class ReviewView(QWidget):
         preset = self.config.platforms.get(metadata.platform)
         if preset:
             self.player.canvas.set_safe(preset.safe_top, preset.safe_bottom, preset.safe_left, preset.safe_right)
-        for key, box in self.platforms.items():
-            box.blockSignals(True)
-            if edit.platforms:
-                box.setChecked(key in edit.platforms)
-            else:
-                box.setChecked(True)
-            box.blockSignals(False)
         self.music.enabled.setChecked(bool(edit.background_music))
         if edit.music_level is not None:
             self.music.music_level.setValue(int(round(edit.music_level * 100)))
@@ -325,15 +309,6 @@ class ReviewView(QWidget):
             self.status.setText("Word marked to cut. Re-render to remove it.")
         else:
             self.status.setText("Word kept.")
-
-    def _platforms_changed(self) -> None:
-        if not any(box.isChecked() for box in self.platforms.values()):
-            sender = self.sender()
-            if isinstance(sender, QCheckBox):
-                sender.blockSignals(True)
-                sender.setChecked(True)
-                sender.blockSignals(False)
-            self.status.setText("Keep at least one platform on.")
 
     def _rerender(self) -> None:
         path = self.save_edit()

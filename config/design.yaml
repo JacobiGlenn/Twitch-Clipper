@@ -1,0 +1,87 @@
+# ClipForge desktop design tokens. The GUI reads these. Do not hardcode them in widgets.
+# Contrast targets WCAG 2.1 AA on the near-black surfaces.
+
+space:
+  xxs: 4
+  xs: 8
+  sm: 12
+  md: 16
+  lg: 24
+  xl: 32
+  xxl: 48
+
+type:
+  eyebrow: 12
+  caption: 13
+  body: 15
+  body_large: 17
+  title: 28
+  display: 42
+  weight_regular: 400
+  weight_bold: 700
+  display_tracking_px: 1
+
+radius:
+  sm: 6
+  md: 10
+  lg: 14
+  pill: 999
+
+motion:
+  fast_ms: 120
+  base_ms: 180
+  slow_ms: 280
+  toast_ms: 4200
+
+focus:
+  ring_px: 2
+  ring_offset_px: 2
+
+hit:
+  min_px: 44
+  tab_height_px: 44
+  button_pad_x: 16
+  button_pad_y: 10
+
+action:
+  min_width_px: 72
+  icon_px: 16
+
+logo:
+  header_px: 36
+  icon_px: 1024
+  word: "Clip"
+  font_family: "Times New Roman"
+  fallback_families:
+    - "Times"
+    - "Liberation Serif"
+    - "Nimbus Roman"
+
+color:
+  bg: "#0c0b0a"
+  bg_raise: "#12100e"
+  surface: "#171411"
+  surface_raise: "#211c18"
+  border: "#3d342c"
+  border_strong: "#5a4c40"
+  text: "#f6efe6"
+  text_muted: "#cbbba8"
+  text_faint: "#a89888"
+  accent: "#ff6a2a"
+  accent_hover: "#ff834d"
+  accent_pressed: "#e85a1c"
+  accent_text: "#1a0c06"
+  danger: "#ff5a45"
+  danger_text: "#1a0c06"
+  warning: "#ffd23f"
+  warning_text: "#1a1404"
+  success: "#f6efe6"
+  focus: "#ffd23f"
+  disabled_bg: "#2a241f"
+  disabled_text: "#d7cbbd"
+  disabled_border: "#3d342c"
+  error_bg: "#3a1812"
+  error_text: "#ffd8cc"
+  error_border: "#ff6a2a"
+  blast: "#ff6a2a"
+  blast_alpha: 28

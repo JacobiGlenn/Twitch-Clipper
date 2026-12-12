@@ -25,6 +25,7 @@ from clipforge.core.config import AppConfig
 from clipforge.core.models import ClipMetadata
 from clipforge.edit.captions import default_hook_placement
 from clipforge.gui.player import CanvasPreview
+from clipforge.gui.widgets import download_button, fit_labeled_button, keep_button
 
 
 def _small_button(text: str, name: str = "textButton") -> QPushButton:
@@ -48,7 +49,7 @@ class ClipTile(QFrame):
         super().__init__()
         self.clip_id = clip.clip_id
         self.setObjectName("clipTile")
-        self.setFixedWidth(config.overview.card_width)
+        self.setMinimumWidth(config.overview.card_width)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
@@ -75,9 +76,13 @@ class ClipTile(QFrame):
         self.state.setObjectName("hint")
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        self.keep = _small_button("Keep", "secondary")
-        self.download = _small_button("Download", "secondary")
+        self.keep = keep_button()
+        self.download = download_button()
         self.delete = _small_button("Delete", "textButton")
+        fit_labeled_button(self.keep)
+        fit_labeled_button(self.download)
+        fit_labeled_button(self.delete)
+        self._fit_action_width(config)
         actions.addWidget(self.keep)
         actions.addWidget(self.download)
         actions.addStretch(1)
@@ -103,14 +108,18 @@ class ClipTile(QFrame):
         self._hook_shown = clip.hook_title
         if self.hook.text() != clip.hook_title:
             self.hook.setText(clip.hook_title)
-        labels = [config.overview.platform_labels.get(key, key) for key in clip.platforms]
-        self.badges.setText("  ·  ".join(labels))
+        self.badges.setText("")
+        self.badges.hide()
         kept = clip.status == "kept"
         note = "Kept" if kept else "Not decided"
         if clip.needs_review:
             note += "  ·  Check captions"
         self.state.setText(note)
         self.keep.setText("Kept" if kept else "Keep")
+        self.keep.setAccessibleName("Kept" if kept else "Keep")
+        self.keep.setToolTip("Already kept" if kept else "Keep this clip")
+        fit_labeled_button(self.keep)
+        self._fit_action_width(config)
         self.keep.setEnabled(not kept)
         self.setProperty("kept", kept)
         pixmap = QPixmap(clip.thumb) if clip.thumb else QPixmap()
@@ -125,6 +134,20 @@ class ClipTile(QFrame):
             )
         else:
             self.thumb.setText("No preview")
+
+    def _fit_action_width(self, config: AppConfig) -> None:
+        """Keep the card at least as wide as Keep, Download, and Delete."""
+        margins = self.layout().contentsMargins()
+        gap = 6
+        needed = (
+            margins.left()
+            + margins.right()
+            + self.keep.minimumWidth()
+            + self.download.minimumWidth()
+            + self.delete.minimumWidth()
+            + gap * 2
+        )
+        self.setMinimumWidth(max(config.overview.card_width, needed))
 
     def _hook_done(self) -> None:
         text = " ".join(self.hook.text().split())
@@ -290,8 +313,11 @@ class OverviewView(QWidget):
     def _relayout(self) -> None:
         while self.grid.count():
             self.grid.takeAt(0)
-        width = max(self.scroll.viewport().width(), self.config.overview.card_width)
-        step = self.config.overview.card_width + self.config.overview.grid_gap
+        tile_width = self.config.overview.card_width
+        if self._tiles:
+            tile_width = max(tile.minimumWidth() for tile in self._tiles.values())
+        width = max(self.scroll.viewport().width(), tile_width)
+        step = tile_width + self.config.overview.grid_gap
         columns = max(1, width // step)
         for index, clip_id in enumerate(self._order):
             self.grid.addWidget(self._tiles[clip_id], index // columns, index % columns)

@@ -83,4 +83,44 @@ def style_sheet() -> str:
         border-radius: 12px;
         padding: 18px;
     }
+    QLabel#firstRun {
+        background: #1e1c19;
+        color: #f4f0e6;
+        border: 1px solid #3a362f;
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    QLabel#errorBanner {
+        background: #3a1c16;
+        color: #ffd2c4;
+        border: 1px solid #ff5c2a;
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    QPushButton#platformChip {
+        background: #1e1c19;
+        color: #a39e93;
+        border: 1px solid #3a362f;
+        border-radius: 16px;
+        padding: 6px 12px;
+        font-size: 13px;
+    }
+    QPushButton#platformChip:checked {
+        color: #1a0d08;
+        background: #f4f0e6;
+        border-color: #f4f0e6;
+    }
+    QFrame#clipCard {
+        background: #1e1c19;
+        border: 1px solid #3a362f;
+        border-radius: 12px;
+    }
+    QLabel#clipThumb {
+        background: #141311;
+        border-radius: 8px;
+        color: #a39e93;
+    }
+    QLabel#clipTitle { font-weight: 600; background: transparent; }
+    QLabel#clipScore { color: #ff5c2a; font-weight: 600; background: transparent; }
+    QLabel#clipBadges { color: #a39e93; font-size: 12px; background: transparent; }
     """

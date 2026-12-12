@@ -175,6 +175,7 @@ class JobOptions(BaseModel):
     max_clips: int | None = None
     sensitivity: float | None = None
     caption_style: str | None = None
+    captions_enabled: bool = True
     outro_enabled: bool | None = None
     outro_duration_s: float | None = None
     llm_provider: LLMProvider = "off"

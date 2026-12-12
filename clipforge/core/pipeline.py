@@ -259,7 +259,37 @@ class Pipeline:
         self._emit(job_id, "select", "Choosing moments", 0.0)
         platforms = [cfg.output.shared.key] if cfg.output.shared is not None else (options.platforms or list(cfg.platforms))
         min_len, max_len = length_bounds(cfg, platforms, options.min_length_s, options.max_length_s)
+        want = cfg.selection.max_clips or 1
+        if not options.test_one:
+            cfg.selection.max_clips = want + max(0, cfg.scout.spares)
         kept, review = self._select(features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache)
+        from clipforge.select.blocks import bind_candidates, overlaps, used_ranges
+
+        kept = bind_candidates(kept, self._spans, cfg.scout.block_max_s, min_len)
+        review = bind_candidates(review, self._spans, cfg.scout.block_max_s, min_len)
+        taken = used_ranges(cfg.paths.settings_dirname, meta.vod_id or "")
+        fresh = []
+        for candidate in kept:
+            start = self._vod_time(candidate.start)
+            end = self._vod_time(candidate.end)
+            if overlaps(start, end, taken):
+                review.append(candidate.model_copy(update={"review_only": True, "reject_reason": "already_clipped"}))
+                continue
+            fresh.append(candidate)
+        kept = fresh
+        if len(kept) > want:
+            ranked_kept = sorted(kept, key=lambda item: item.score, reverse=True)
+            review.extend(item.model_copy(update={"review_only": True}) for item in ranked_kept[want:])
+            kept = sorted(ranked_kept[:want], key=lambda item: item.punchline_ts)
+        if len(kept) < want:
+            for candidate in sorted(review, key=lambda item: item.score, reverse=True):
+                if len(kept) >= want:
+                    break
+                start = self._vod_time(candidate.start)
+                end = self._vod_time(candidate.end)
+                if overlaps(start, end, taken) or any(overlaps(start, end, [(self._vod_time(item.start), self._vod_time(item.end))]) for item in kept):
+                    continue
+                kept.append(candidate.model_copy(update={"review_only": False}))
         if not kept and meta.clip_slug and review:
             chosen = max(review, key=lambda item: item.score)
             kept = [
@@ -337,6 +367,26 @@ class Pipeline:
                     except Exception as exc:
                         warnings.append("One clip failed and the rest kept going.")
                         log_event(logger(), "clip_failed", error=type(exc).__name__)
+        tried = {(round(task["candidate"].start, 1), round(task["candidate"].end, 1)) for task in tasks}
+        while len({(round(item.source_start_s, 1), round(item.source_end_s, 1)) for item in rendered}) < want and not options.test_one:
+            nxt = None
+            for candidate in sorted(review, key=lambda item: item.score, reverse=True):
+                key = (round(candidate.start, 1), round(candidate.end, 1))
+                if key in tried:
+                    continue
+                start = self._vod_time(candidate.start)
+                end = self._vod_time(candidate.end)
+                if any(overlaps(start, end, [(item.source_start_s, item.source_end_s)]) for item in rendered):
+                    continue
+                nxt = candidate.model_copy(update={"review_only": False, "clip_id": len(tried) + 1})
+                break
+            if nxt is None:
+                break
+            tried.add((round(nxt.start, 1), round(nxt.end, 1)))
+            prepared = self._prepare_candidate(nxt, transcript, features, cfg, layout, media_path, work, min_len)
+            if prepared is None:
+                continue
+            self._render_task(prepared, request, meta, cfg, encoder, platforms, outro_s, run_dir, warnings, _collect)
         if not rendered:
             detail = warnings[-1] if warnings else "No clip could be finished."
             raise ClipForgeError(detail)
@@ -447,7 +497,8 @@ class Pipeline:
                 getattr(self, "_pick_seed", 0),
             )
             visible = [item for item in ranked if item["hud_score"] > 0]
-            tasks = visible or ranked
+            quiet = [item for item in ranked if item["hud_score"] <= 0]
+            tasks = visible + quiet
             best = tasks[0]["hud_score"] if tasks else 0
             if best > 0:
                 self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
@@ -475,10 +526,14 @@ class Pipeline:
         self._start_warmup(cfg)
         cfg.encode.measure_loudness = cfg.scout.measure_loudness
         cfg.encode.concat_copy = cfg.scout.concat_copy
+        shared = cfg.output.shared
+        need = (shared.max_length_s if shared is not None else cfg.selection.clip_max_s) + cfg.selection.lead_max_s
+        cfg.scout.clip_s = min(cfg.scout.block_max_s, max(cfg.scout.clip_s, need))
         cfg.selection.transcript_pad_s = max(cfg.selection.transcript_pad_s, cfg.scout.clip_s)
         wanted = 1 if request.options.test_one else (request.options.max_clips or cfg.scout.windows)
-        cfg.selection.max_transcript_spans = max(1, min(wanted, cfg.scout.windows))
+        cfg.selection.max_transcript_spans = max(1, wanted)
         cfg.selection.max_clips = 1 if request.options.test_one else wanted
+        pull = wanted if request.options.test_one else wanted + max(0, cfg.scout.spares)
 
         seen = {"n": 0}
         parts = cfg.progress.ingest_parts
@@ -498,7 +553,7 @@ class Pipeline:
             hud,
             watch_names(request.options.streamer_login, watch),
             progress,
-            count=wanted,
+            count=pull,
             cache_dir=vod_dir,
             score_hud=False,
             seed=getattr(self, "_pick_seed", 0),
@@ -506,7 +561,8 @@ class Pipeline:
         self._pending_hud = (Path(take.path), hud, list(streamer_names(take.info, request.options.streamer_login, watch)))
         self._vod_shift = take.offset_s
         self._spans = list(take.spans)
-        self._transcript_cache = vod_dir / f"transcript_{int(take.offset_s)}_{wanted}.json"
+        span_key = sha1_text(*(f"{start:.1f}:{length:.1f}" for start, _local, length in take.spans))[:10]
+        self._transcript_cache = vod_dir / f"transcript_{span_key}_{wanted}.json"
         self._preset_hud = take.hud_score
         self._hud_already = False
         media = Path(take.path)
@@ -904,7 +960,8 @@ class Pipeline:
                 continue
             style_name = request.options.caption_style or preset.caption_style
             style = cfg.caption_styles[style_name]
-            chunks = chunk_words(task["words"], preset.max_words_per_chunk, preset.max_lines, cfg.captions.max_chars_per_line)
+            caption_words = task["words"] if request.options.captions_enabled else []
+            chunks = chunk_words(caption_words, preset.max_words_per_chunk, preset.max_lines, cfg.captions.max_chars_per_line)
             folder = run_dir / platform
             from clipforge.output.metadata import build_metadata, write_clip_files
 
@@ -958,6 +1015,9 @@ class Pipeline:
                 metadata.files = {key: str(path) for key, path in paths.items()}
                 metadata.files["source"] = str(task["media"])
                 paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                from clipforge.select.blocks import remember_clip
+
+                remember_clip(cfg.paths.settings_dirname, meta.vod_id or "vod", shown.start, shown.end, paths["mp4"])
                 rendered.append(metadata)
                 self._emit(
                     meta.vod_id or meta.login,
@@ -1008,7 +1068,8 @@ class Pipeline:
                 preset,
                 body_s=edl.duration_s,
                 outro_s=outro_s,
-                words=task.get("words") or [],
+                words=(task.get("words") or []) if request.options.captions_enabled else None,
+                skip_captions=not request.options.captions_enabled,
             )
             if problems:
                 text = "; ".join(problems)
@@ -1041,6 +1102,9 @@ class Pipeline:
                         post.write_text(existing.rstrip() + "\n\n" + music.attribution + "\n", encoding="utf-8")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
             self._store_clip(request, meta, shown, platform, edl, paths, thumb)
+            from clipforge.select.blocks import remember_clip
+
+            remember_clip(cfg.paths.settings_dirname, meta.vod_id or "vod", shown.start, shown.end, paths["mp4"])
             rendered.append(metadata)
             self._render_done += 1
             self._emit(

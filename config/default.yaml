@@ -386,6 +386,8 @@ games:
       minimap: {x: 0.66, y: 0.0, w: 0.34, h: 0.40}
       sample_s: 0.5
       kill_rows_min: 2
+      skull_min: 1
+      skull_bonus: 2
       red_dots_min: 2
       red_area_min: 0.0015
       red_area_max: 0.05
@@ -424,8 +426,8 @@ scout:
   edge_s: 40
   parallel: 10
   video_tries: 2
-  clip_s: 20
-  lead_s: 4
+  clip_s: 60
+  lead_s: 8
   beam_size: 1
   whisper_model: base
   hud_sample_s: 1.5
@@ -433,6 +435,10 @@ scout:
   concat_copy: true
   windows: 4
   pick_spread: 0.25
+  block_s: 60
+  block_max_s: 180
+  spares: 4
+  picture_s: 2
 
 output:
   filename: "{streamer}_stream{vod_id}_{n}.mp4"

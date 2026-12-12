@@ -21,6 +21,21 @@ _CROP_W = 160
 _CROP_H = 120
 
 
+def count_skulls(image: np.ndarray) -> int:
+    """Count compact bright marks in the kill feed. Valorant shows a skull on a kill."""
+    import cv2
+
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    bright = (gray > 190).astype(np.uint8)
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(bright, connectivity=8)
+    skulls = 0
+    for index in range(1, count):
+        _x, _y, width, height, area = stats[index]
+        if 6 <= width <= 28 and 6 <= height <= 28 and 20 <= area <= 280:
+            skulls += 1
+    return skulls
+
+
 def count_text_rows(image: np.ndarray) -> int:
     """Count bright horizontal bands. A busy kill feed has several at once."""
     import cv2
@@ -154,9 +169,12 @@ def score_hud_clip(
             count_red_dots(left, area_min=hud.red_area_min, area_max=hud.red_area_max),
             count_red_dots(right, area_min=hud.red_area_min, area_max=hud.red_area_max),
         )
+        skulls = max(count_skulls(left), count_skulls(right))
         score = 0.0
         if rows >= hud.kill_rows_min:
             score += float(rows)
+        if skulls >= hud.skull_min:
+            score += float(skulls) * hud.skull_bonus
         if reds >= hud.red_dots_min:
             score += float(reds) * 1.5
         if score > best:

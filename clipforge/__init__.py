@@ -1,3 +1,3 @@
 """ClipForge: local long-form video to vertical clips."""
 
-__version__ = "0.1.1"
+__version__ = "2.0.0"

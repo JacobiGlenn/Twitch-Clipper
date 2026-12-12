@@ -49,6 +49,23 @@ class FastTake:
     spans: tuple[tuple[float, float, float], ...] = ()
 
 
+def plan_minutes(duration_s: float, block_s: float, window_s: float, edge_s: float) -> list[tuple[float, float]]:
+    """Listen once a minute, off the intro and the ending."""
+    if duration_s <= 0 or block_s <= 0 or window_s <= 0:
+        return []
+    window = min(window_s, duration_s)
+    if duration_s <= window + 1:
+        return [(0.0, duration_s)]
+    edge = min(max(0.0, edge_s), max(0.0, (duration_s - window) / 2))
+    windows: list[tuple[float, float]] = []
+    start = edge
+    limit = duration_s - edge - window
+    while start <= limit + 1e-6:
+        windows.append((start, start + window))
+        start += block_s
+    return windows or plan_probes(duration_s, 1, window_s, edge_s)
+
+
 def plan_probes(duration_s: float, count: int, window_s: float, edge_s: float) -> list[tuple[float, float]]:
     """Spread short listening windows across the VOD, off the intro and the ending."""
     if duration_s <= 0 or count <= 0 or window_s <= 0:
@@ -99,7 +116,10 @@ def fetch_fast_take(
     if duration <= 0:
         raise ClipForgeError("This VOD has no duration, so a clip cannot be chosen.")
     scout = config.scout
-    windows = plan_probes(duration, scout.probes, scout.window_s, scout.edge_s)
+    if scout.block_s > 0:
+        windows = plan_minutes(duration, scout.block_s, scout.window_s, scout.edge_s)
+    else:
+        windows = plan_probes(duration, scout.probes, scout.window_s, scout.edge_s)
     audio_url, audio_headers = _stream(info, video=False)
     video_url, video_headers = _stream(info, video=True)
     probe_dir = work / "probes"
@@ -112,6 +132,8 @@ def fetch_fast_take(
         progress("Using the saved listen of this VOD")
     if not hits:
         raise ClipForgeError("Could not listen to that VOD. Check the link and try again.")
+    if hud is not None:
+        hits = _picture_pass(hits, video_url, video_headers, probe_dir, cache_dir, config, hud, list(names), progress)
     from clipforge.select.candidates import vary_rank
 
     hits = vary_rank(hits, lambda hit: hit.score, max(hit.score for hit in hits) * config.scout.pick_spread, seed)
@@ -183,6 +205,67 @@ def fetch_fast_take(
     if best is None:
         raise ClipForgeError("No fight could be downloaded from that VOD.")
     return best
+
+
+def _picture_pass(
+    hits: list[ProbeHit],
+    url: str,
+    headers: dict[str, str],
+    probe_dir: Path,
+    cache_dir: Path | None,
+    config: AppConfig,
+    hud: HudConfig,
+    names: list[str],
+    progress,
+) -> list[ProbeHit]:
+    """Look at the kill feed, the map, and kill skulls once each minute."""
+    cached = _cached_pictures(cache_dir, config)
+    if cached is not None and len(cached) == len(hits):
+        progress("Using the saved look at each minute")
+        return cached
+    progress("Checking the kill feed and the map each minute")
+    sample = max(0.8, config.scout.picture_s)
+    workers = max(1, min(config.scout.parallel, len(hits)))
+
+    def one(index: int, hit: ProbeHit) -> ProbeHit:
+        dest = probe_dir / f"minute_{index:03d}.mp4"
+        start = max(0.0, hit.peak_s - sample / 2)
+        try:
+            if not dest.is_file() or dest.stat().st_size < 1000:
+                _copy_span(url, headers, start, sample, dest, config)
+            hud_score = score_hud_clip(dest, hud, names[0] if names else hud.watch_name, config, names=names)
+        except ClipForgeError as exc:
+            if exc.user_message == "Cancelled.":
+                raise
+            hud_score = 0.0
+        return ProbeHit(hit.start_s, hit.peak_s, hit.score + hud_score * 3)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        looked = list(pool.map(lambda pair: one(*pair), enumerate(hits)))
+    _store_pictures(cache_dir, config, looked)
+    return looked
+
+
+def _cached_pictures(cache_dir: Path | None, config: AppConfig) -> list[ProbeHit] | None:
+    if cache_dir is None:
+        return None
+    path = cache_dir / "pictures.json"
+    if not path.is_file():
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload.get("key") != _probe_key(config):
+        return None
+    return [ProbeHit(float(item["start_s"]), float(item["peak_s"]), float(item["score"])) for item in payload.get("hits", [])]
+
+
+def _store_pictures(cache_dir: Path | None, config: AppConfig, hits: list[ProbeHit]) -> None:
+    if cache_dir is None:
+        return
+    payload = {
+        "key": _probe_key(config),
+        "hits": [{"start_s": hit.start_s, "peak_s": hit.peak_s, "score": hit.score} for hit in hits],
+    }
+    (cache_dir / "pictures.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
 def _listen(
@@ -305,7 +388,14 @@ def _section_path(cache_dir: Path | None, work: Path, start: float, end: float) 
 
 def _probe_key(config: AppConfig) -> str:
     scout = config.scout
-    return sha1_text(str(scout.probes), str(scout.window_s), str(scout.edge_s), str(config.sample_rate_hz))
+    return sha1_text(
+        str(scout.probes),
+        str(scout.window_s),
+        str(scout.edge_s),
+        str(scout.block_s),
+        str(scout.picture_s),
+        str(config.sample_rate_hz),
+    )
 
 
 def _cached_hits(cache_dir: Path | None, config: AppConfig) -> list[ProbeHit] | None:
@@ -403,8 +493,7 @@ def _fetch_several(
         if hud is not None and score_hud:
             score = score_hud_clip(path, hud, names[0] if names else hud.watch_name, config, names=names)
         scored.append((start, end, path, score))
-    visible = [item for item in scored if item[3] > 0]
-    picked = visible or scored
+    picked = sorted(scored, key=lambda item: item[3] > 0, reverse=True)
     spans: list[tuple[float, float, float]] = []
     local = 0.0
     kept_paths: list[Path] = []
@@ -432,13 +521,33 @@ def _join(paths: list[Path], dest: Path, config: AppConfig) -> None:
         if paths[0] != dest:
             shutil.copyfile(paths[0], dest)
         return
-    listing = dest.with_suffix(".txt")
-    lines = []
+    args: list[str] = []
     for path in paths:
-        text = path.resolve().as_posix().replace("'", "'\\''")
-        lines.append(f"file '{text}'")
-    listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    try:
-        run_ffmpeg(config, ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(dest)])
-    finally:
-        listing.unlink(missing_ok=True)
+        args.extend(["-i", str(path)])
+    count = len(paths)
+    joined = "".join(f"[{index}:v][{index}:a]" for index in range(count))
+    graph = f"{joined}concat=n={count}:v=1:a=1[v][a]"
+    run_ffmpeg(
+        config,
+        [
+            *args,
+            "-filter_complex",
+            graph,
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "20",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(dest),
+        ],
+        timeout=180,
+    )

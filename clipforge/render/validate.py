@@ -19,6 +19,7 @@ def validate_output(
     outro_s: float,
     caption_y_fraction: float | None = None,
     words: list | None = None,
+    skip_captions: bool = False,
 ) -> list[str]:
     """Return human-readable failures. An empty list means the file passed."""
     proc = run_ffprobe(config, ["-print_format", "json", "-show_format", "-show_streams", str(path)])
@@ -63,7 +64,7 @@ def validate_output(
             f"{path.name}: loudness {loudness:.2f} LUFS is outside "
             f"{config.encode.loudness_lufs} ± {config.encode.loudness_tolerance_lu}"
         )
-    errors.extend(_frames(path, config, preset, body_s, caption_y_fraction, words))
+    errors.extend(_frames(path, config, preset, body_s, caption_y_fraction, words, skip_captions))
     return errors
 
 
@@ -82,6 +83,7 @@ def _frames(
     body_s: float,
     caption_y_fraction: float | None = None,
     words: list | None = None,
+    skip_captions: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     y_fraction = config.captions.y_fraction if caption_y_fraction is None else caption_y_fraction
@@ -90,6 +92,8 @@ def _frames(
     y0 = max(0, y - band // 2)
     checked = 0
     for fraction in config.encode.caption_sample_fractions:
+        if skip_captions:
+            break
         timestamp = max(0.1, body_s * fraction)
         if words and not _caption_due(words, timestamp):
             continue

@@ -406,6 +406,8 @@ class HudConfig(_Strict):
     minimap: HudRegion
     sample_s: float = 0.5
     kill_rows_min: int = 2
+    skull_min: int = 1
+    skull_bonus: float = 2
     red_dots_min: int = 2
     red_area_min: float = 0.0015
     red_area_max: float = 0.05
@@ -454,6 +456,10 @@ class ScoutConfig(_Strict):
     concat_copy: bool = True
     windows: int = 4
     pick_spread: float = 0.25
+    block_s: float = 60
+    block_max_s: float = 180
+    spares: int = 4
+    picture_s: float = 2
 
 
 class GuiConfig(_Strict):

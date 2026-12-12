@@ -246,6 +246,9 @@ class MainWindow(QMainWindow):
         self.more.setCursor(Qt.CursorShape.PointingHandCursor)
         self.options = OptionsPanel(self.config)
         self.options.hide()
+        self.captions_toggle = self.options.captions
+        self.captions_toggle.setObjectName("captionsToggle")
+        defaults.addWidget(self.captions_toggle)
         self.options.max_clips.setValue(self.config.gui.default_max_clips)
         self.unlimited = QPushButton("As many as it finds")
         self.unlimited.setObjectName("textButton")
@@ -614,6 +617,7 @@ class MainWindow(QMainWindow):
             max_clips=3 if test else self.clip_limit(),
             sensitivity=self.options.sensitivity.value(),
             caption_style=self.options.caption_style.currentText(),
+            captions_enabled=self.options.captions.isChecked(),
             outro_enabled=self.options.outro.isChecked(),
             outro_duration_s=self.options.outro_seconds.value(),
             llm_provider=self.options.llm_value(),  # type: ignore[arg-type]

@@ -147,6 +147,7 @@ def run(
     max_clips: int | None = typer.Option(None, "--max-clips"),
     sensitivity: float | None = typer.Option(None, "--sensitivity"),
     caption_style: str | None = typer.Option(None, "--caption-style"),
+    subtitles: bool = typer.Option(True, "--subtitles/--no-subtitles", help="Burn spoken captions. Off leaves the hook only."),
     outro: bool = typer.Option(True, "--outro/--no-outro"),
     outro_seconds: float | None = typer.Option(None, "--outro-seconds"),
     llm: str = typer.Option("off", "--llm", help="off, anthropic, openai, or ollama. Off needs no API key."),
@@ -191,6 +192,7 @@ def run(
         max_clips=max_clips,
         sensitivity=sensitivity,
         caption_style=caption_style,
+        captions_enabled=subtitles,
         outro_enabled=outro,
         outro_duration_s=outro_seconds,
         llm_provider=llm,  # type: ignore[arg-type]

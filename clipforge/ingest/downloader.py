@@ -28,6 +28,11 @@ def clear_cancel() -> None:
     _cancel.clear()
 
 
+def download_cancelled() -> bool:
+    """True after Cancel, until the next run clears it."""
+    return _cancel.is_set()
+
+
 def _progress_hook(_status: dict) -> None:
     if _cancel.is_set():
         raise ClipForgeError("Cancelled.")

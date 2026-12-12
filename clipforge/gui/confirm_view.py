@@ -48,6 +48,7 @@ class ConfirmView(QWidget):
     """Shown after a link is checked and before any clip is made."""
 
     confirmed = Signal()
+    test_one = Signal()
     back = Signal()
 
     def __init__(self) -> None:
@@ -77,7 +78,7 @@ class ConfirmView(QWidget):
         self.game.addItem("Valorant — kills, clutches, funny reactions", "valorant")
         self.game.addItem("Anything — loud talking and reactions", "general")
         self.game_hint = QLabel(
-            "Valorant clips start on the gunfire and end after the reaction. A stretch of talking is skipped. No AI key is used."
+            "Valorant watches the kill feed and the red dots on the map, then keeps the gunfight and the reaction. No AI key is used."
         )
         self.game_hint.setObjectName("hint")
         self.game_hint.setWordWrap(True)
@@ -111,6 +112,10 @@ class ConfirmView(QWidget):
         self.clear_parts = QPushButton("Use the whole video")
         self.clear_parts.setObjectName("textButton")
         self.clear_parts.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_button = QPushButton("Make one test clip")
+        self.test_button.setObjectName("secondary")
+        self.test_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_button.setEnabled(False)
         self.make_button = QPushButton("Make clips")
         self.make_button.setObjectName("primary")
         self.make_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -133,9 +138,11 @@ class ConfirmView(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
         shell.addWidget(scroll, 1)
+        shell.addWidget(self.test_button)
         shell.addWidget(self.make_button)
         self.back_button.clicked.connect(self.back.emit)
         self.make_button.clicked.connect(self.confirmed.emit)
+        self.test_button.clicked.connect(self.test_one.emit)
         self.unlimited.toggled.connect(self._toggle_unlimited)
         self.add_part.clicked.connect(self._add_part)
         self.clear_parts.clicked.connect(self._clear_parts)
@@ -148,6 +155,7 @@ class ConfirmView(QWidget):
         self.thumb.clear()
         self.thumb.hide()
         self.make_button.setEnabled(False)
+        self.test_button.setEnabled(False)
         self._duration = 0.0
 
     def show_ready(self, info: dict) -> None:
@@ -174,6 +182,7 @@ class ConfirmView(QWidget):
             self.thumb.clear()
             self.thumb.hide()
         self.make_button.setEnabled(True)
+        self.test_button.setEnabled(True)
 
     def show_error(self, message: str) -> None:
         """The link could not be used. Make clips stays off."""
@@ -182,6 +191,7 @@ class ConfirmView(QWidget):
         self.thumb.clear()
         self.thumb.hide()
         self.make_button.setEnabled(False)
+        self.test_button.setEnabled(False)
 
     def game_value(self) -> str:
         """valorant or general."""
@@ -190,7 +200,7 @@ class ConfirmView(QWidget):
     def _game_changed(self) -> None:
         if self.game_value() == "valorant":
             self.game_hint.setText(
-                "Valorant clips start on the gunfire and end after the reaction. A stretch of talking is skipped. No AI key is used."
+                "Valorant watches the kill feed and the red dots on the map, then keeps the gunfight and the reaction. No AI key is used."
             )
         else:
             self.game_hint.setText("Clips follow loud talking and reactions. The AI judge stays off unless you turn it on under More options.")

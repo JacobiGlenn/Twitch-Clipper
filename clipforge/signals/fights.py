@@ -70,6 +70,8 @@ def apply_game(config: AppConfig, name: str | None) -> AppConfig:
                 preset.max_length_s = min(preset.max_length_s, profile.platform_max_s)
     if profile.hook_fallback:
         cfg.hook.fallback = profile.hook_fallback
+    if profile.caption_y_fraction is not None:
+        cfg.captions.y_fraction = profile.caption_y_fraction
     return cfg
 
 

@@ -53,6 +53,16 @@ def style_sheet() -> str:
     }
     QPushButton#primary:hover { background: #ff7348; }
     QPushButton#primary:disabled { background: #3a362f; color: #8a847a; }
+    QPushButton#secondary {
+        background: transparent;
+        color: #f4f0e6;
+        border: 1px solid #3a362f;
+        border-radius: 12px;
+        padding: 12px 18px;
+        font-size: 16px;
+    }
+    QPushButton#secondary:hover { border-color: #ff5c2a; }
+    QPushButton#secondary:disabled { color: #8a847a; border-color: #2a2723; }
     QPushButton#textButton, QPushButton#chooseDestination {
         background: transparent;
         color: #d9d3c7;

@@ -289,6 +289,7 @@ whisper:
   compute_type_cpu: int8
   vad_filter: true
   language: en
+  beam_size: 5
 
 games:
   valorant:
@@ -319,6 +320,31 @@ games:
       transcript_rate: 0.05
       visual_motion: 0.9
       visual_cut: 0.15
+    hud:
+      kill_feed: {x: 0.0, y: 0.0, w: 0.34, h: 0.40}
+      minimap: {x: 0.66, y: 0.0, w: 0.34, h: 0.40}
+      sample_s: 0.5
+      kill_rows_min: 2
+      red_dots_min: 2
+      red_area_min: 0.0015
+      red_area_max: 0.05
+      name_bonus: 6
+      watch_name: ob1cobi
+    caption_y_fraction: 0.73
+
+scout:
+  probes: 20
+  window_s: 14
+  edge_s: 40
+  parallel: 10
+  video_tries: 2
+  clip_s: 20
+  lead_s: 4
+  beam_size: 1
+  hud_sample_s: 1.5
+  measure_loudness: false
+  concat_copy: true
+  windows: 4
 
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]

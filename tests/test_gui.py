@@ -20,6 +20,7 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert window.options.platforms["tiktok"].isChecked()
     assert "free" in window.space_label.text()
     assert window.confirm.make_button.text() == "Make clips"
+    assert window.confirm.test_button.text() == "Make one test clip"
     assert window.confirm.game_value() == "valorant"
     assert window.confirm.unlimited.text() == "As many as it finds"
     window.confirm.unlimited.setChecked(True)

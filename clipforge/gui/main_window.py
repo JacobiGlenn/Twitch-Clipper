@@ -273,7 +273,8 @@ class MainWindow(QMainWindow):
     def _build_confirm(self) -> None:
         self.confirm = ConfirmView()
         self.confirm.back.connect(self._back_home)
-        self.confirm.confirmed.connect(self._begin)
+        self.confirm.confirmed.connect(lambda: self._begin(test=False))
+        self.confirm.test_one.connect(lambda: self._begin(test=True))
         self.confirm_page = self.confirm
         self.stack.addWidget(self.confirm_page)
 
@@ -400,19 +401,23 @@ class MainWindow(QMainWindow):
             return
         self.confirm.show_error(message)
 
-    def _begin(self) -> None:
+    def _begin(self, test: bool = False) -> None:
         found = self._source()
         if found is None:
             return
         source, is_url = found
         game = self.confirm.game_value()
+        platforms = self.options.selected_platforms()
+        if test and platforms:
+            platforms = platforms[:1]
         options = JobOptions(
             mode=self.options.mode_value(),  # type: ignore[arg-type]
-            platforms=self.options.selected_platforms(),
+            platforms=platforms,
             min_length_s=self._length_override(self.options.min_length.value(), self.config.selection.clip_min_s, game),
             max_length_s=self._length_override(self.options.max_length.value(), self.config.selection.clip_max_s, game),
             game=game,
-            max_clips=self.confirm.clip_limit(),
+            test_one=test,
+            max_clips=3 if test else self.confirm.clip_limit(),
             sensitivity=self.options.sensitivity.value(),
             caption_style=self.options.caption_style.currentText(),
             outro_enabled=self.options.outro.isChecked(),

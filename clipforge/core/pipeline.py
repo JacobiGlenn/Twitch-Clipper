@@ -36,7 +36,7 @@ from clipforge.core.models import (
 from clipforge.core.util import file_signature, sha1_text
 from clipforge.edit.captions import chunk_words, write_ass, write_srt
 from clipforge.edit.deadair import silence_spans, trim_cuts
-from clipforge.edit.edl import make_edl, shift_edl
+from clipforge.edit.edl import guard_window, make_edl, shift_edl
 from clipforge.edit.facecam import detect_facecam, load_profile
 from clipforge.edit.outro import render_card
 from clipforge.edit.reframe import choose_layout
@@ -53,11 +53,13 @@ from clipforge.output.metadata import build_metadata, write_clip_files, write_in
 from clipforge.output.report import write_reports
 from clipforge.render.encode import concat_body_outro, render_body, render_outro_video
 from clipforge.render.hw import choose_encoder
+from clipforge.render.loudness import correct_loudness
 from clipforge.render.validate import validate_output
 from clipforge.select.candidates import length_bounds, select_candidates
 from clipforge.select.llm import judge_json, make_client
 from clipforge.signals.audio import analyze_audio
 from clipforge.signals.fights import apply_game, favor_fights, strongest_spans
+from clipforge.signals.hud import score_hud_clip
 from clipforge.signals.chat_signals import chat_series, estimate_lag, shift_earlier
 from clipforge.signals.fuse import combo_series, fuse, pick_peaks
 from clipforge.signals.series import hold_resample, robust_z, samples_for, to_series
@@ -80,6 +82,13 @@ class Pipeline:
         self._job_id = ""
         self._render_done = 0
         self._render_total = 1
+        self._vod_shift = 0.0
+        self._preset_hud = 0.0
+        self._hud_already = False
+        self._render_retried = False
+        self._watch_names: list[str] = []
+        self._spans: list[tuple[float, float, float]] = []
+        self._transcript_cache: Path | None = None
 
     def cancel(self) -> None:
         """Ask the current run to stop between stages."""
@@ -142,10 +151,20 @@ class Pipeline:
         cfg = apply_game(self.config, options.game)
         if options.sensitivity is not None:
             cfg.selection.sensitivity = options.sensitivity
-        if options.max_clips is not None:
+        if options.test_one:
+            cfg.selection.max_clips = 3
+            cfg.selection.max_transcript_spans = 3
+        elif options.max_clips is not None:
             cfg.selection.max_clips = options.max_clips
         if options.filler_cut is not None:
             cfg.edit.filler_cut_enabled = options.filler_cut
+        self._vod_shift = 0.0
+        self._preset_hud = 0.0
+        self._hud_already = False
+        self._render_retried = False
+        self._watch_names = []
+        self._spans = []
+        self._transcript_cache = None
 
         t0 = time.monotonic()
         self._emit(job_id, "ingest", "Reading the source", 0.0)
@@ -212,6 +231,7 @@ class Pipeline:
             layout = choose_layout(probe, facecam, cfg, options.layout or profile.layout)
             for task in tasks:
                 task["layout"] = layout
+        tasks = self._keep_visible_fights(tasks, options, cfg, job_id)
         self._emit(job_id, "edit", f"Editing {len(tasks)} clips", 1.0)
         workers = cfg.jobs.parallel_renders or max(1, min(4, (os.cpu_count() or 2) // 2))
         self._render_done = 0
@@ -239,6 +259,8 @@ class Pipeline:
         stage_times["render"] = time.monotonic() - t0
         self._emit(job_id, "render", "Renders finished", 1.0)
         self._write_review(review, run_dir)
+        if self._vod_shift and meta.duration_s:
+            duration = meta.duration_s
         summary = RunSummary(
             job_id=job_id,
             source=meta.url or str(media_path),
@@ -302,6 +324,107 @@ class Pipeline:
             (work / f"edl_{task['candidate'].clip_id}.json").write_text(task["edl"].model_dump_json(indent=2) + "\n", encoding="utf-8")
         return probe_media(Path(tasks[0]["media"]), cfg)
 
+    def _keep_visible_fights(self, tasks: list[dict], options, cfg: AppConfig, job_id: str) -> list[dict]:
+        """Prefer a stacked kill feed, a cluster of red minimap dots, or the watched name."""
+        profile = cfg.games.get(options.game or "")
+        hud = profile.hud if profile is not None else None
+        if self._hud_already and tasks:
+            for task in tasks:
+                task["hud_score"] = self._preset_hud
+            tasks = sorted(tasks, key=lambda item: item["candidate"].score, reverse=True)
+            if self._preset_hud > 0:
+                self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
+            else:
+                self._emit(job_id, "select", "No stacked kill feed in these looks. Using the loudest fight.", 1.0)
+            if options.test_one:
+                tasks = tasks[:1]
+            return tasks
+        if hud is not None and tasks:
+            from clipforge.signals.hud import watch_names
+
+            name = (self._watch_names or watch_names(options.streamer_login, hud.watch_name) or [""])[0]
+            extra_names = self._watch_names or watch_names(options.streamer_login, hud.watch_name)
+            for task in tasks:
+                edl = task["edl"]
+                if task.get("time_offset") is not None:
+                    start, end = 0.0, None
+                else:
+                    start, end = float(edl.source_start), float(edl.source_end)
+                task["hud_score"] = score_hud_clip(
+                    Path(task["media"]), hud, name, cfg, start_s=start, end_s=end, names=extra_names
+                )
+            ranked = sorted(tasks, key=lambda item: (item["hud_score"], item["candidate"].score), reverse=True)
+            visible = [item for item in ranked if item["hud_score"] > 0]
+            tasks = visible or ranked
+            best = tasks[0]["hud_score"] if tasks else 0
+            if best > 0:
+                self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
+            else:
+                self._emit(job_id, "select", "No stacked kill feed in these looks. Using the loudest fight.", 1.0)
+        if options.test_one:
+            tasks = tasks[:1]
+        return tasks
+
+    def _ingest_fast(self, request: JobRequest, source: str, parsed, cfg: AppConfig, warnings: list[str]):
+        """One fight: short listening windows, then a single picture. The rest of the VOD is not downloaded."""
+        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names, vod_cache_dir
+        from clipforge.signals.hud import watch_names
+
+        cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
+        profile = cfg.games.get(request.options.game or "")
+        hud = profile.hud if profile is not None else None
+        watch = hud.watch_name if hud is not None else ""
+        work = Path(request.destination) / "_incoming"
+        work.mkdir(parents=True, exist_ok=True)
+        needed = estimate_bytes(cfg.scout.clip_s, cfg.tools.bitrate_fallback_bps, cfg, clips=1)
+        ensure_free_space(Path(request.destination), needed, cfg, full_download=False)
+        cfg.whisper.beam_size = cfg.scout.beam_size
+        cfg.encode.measure_loudness = cfg.scout.measure_loudness
+        cfg.encode.concat_copy = cfg.scout.concat_copy
+        cfg.selection.transcript_pad_s = max(cfg.selection.transcript_pad_s, cfg.scout.clip_s)
+        wanted = 1 if request.options.test_one else (request.options.max_clips or cfg.scout.windows)
+        cfg.selection.max_transcript_spans = max(1, min(wanted, cfg.scout.windows))
+        cfg.selection.max_clips = 1 if request.options.test_one else wanted
+
+        seen = {"n": 0}
+        parts = cfg.progress.ingest_parts
+
+        def progress(message: str) -> None:
+            seen["n"] += 1
+            done = min(0.95, seen["n"] / 8)
+            self._emit(self._job_id, "ingest", message, parts.meta + parts.download * done)
+
+        cache_dir = vod_cache_dir(Path(request.destination), parsed.vod_id or "vod")
+        take = fetch_fast_take(
+            self.downloader,
+            source,
+            work,
+            cfg,
+            cookies,
+            hud,
+            watch_names(request.options.streamer_login, watch),
+            progress,
+            count=wanted,
+            cache_dir=cache_dir,
+        )
+        self._vod_shift = take.offset_s
+        self._spans = list(take.spans)
+        self._transcript_cache = cache_dir / f"transcript_{int(take.offset_s)}_{wanted}.json"
+        self._preset_hud = take.hud_score
+        self._hud_already = True
+        media = Path(take.path)
+        probe = probe_media(media, cfg)
+        warnings.extend(probe.warnings)
+        warnings.append("Chat replay was too thin to rank fights, so moments came from the soundtrack.")
+        meta = metadata_from_info(parsed, take.info)
+        self._watch_names = streamer_names(take.info, request.options.streamer_login, watch)
+        if request.options.streamer_login:
+            meta.login = request.options.streamer_login
+        saved = 0
+        if meta.duration_s:
+            saved = max(0, estimate_bytes(meta.duration_s, cfg.tools.bitrate_fallback_bps, cfg, clips=0) - take.bytes_written)
+        return meta, media, probe, ChatLog(source="none"), take.bytes_written, saved
+
     def _ingest(self, request: JobRequest, source: str, cfg: AppConfig, warnings: list[str]):
         path = Path(source)
         if path.is_file():
@@ -321,6 +444,8 @@ class Pipeline:
             self._emit(self._job_id, "ingest", "Source file is ready", 1.0)
             return meta, path, probe, chat, 0, 0
         parsed = parse_twitch_url(source)
+        if request.options.mode != "full_download":
+            return self._ingest_fast(request, source, parsed, cfg, warnings)
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         meta = fetch_helix(parsed, cfg)
         info = None
@@ -385,6 +510,9 @@ class Pipeline:
         return meta, media, probe, chat, result.bytes_written, saved
 
     def _chat(self, vod_id: str | None, request: JobRequest, cfg: AppConfig, warnings: list[str]) -> ChatLog:
+        if request.options.test_one and not request.options.chat_path:
+            warnings.append("Chat is skipped for the one-clip test.")
+            return ChatLog(source="none")
         if request.options.chat_path:
             return load_chat(Path(request.options.chat_path), request.options.chat_offset_s)
         if vod_id:
@@ -459,8 +587,10 @@ class Pipeline:
         return features, transcript, bundle, duration
 
     def _transcript(self, options, wav: Path, raw: dict, duration: float, cfg: AppConfig, warnings: list[str]) -> Transcript:
-        if options.transcript_path:
-            transcript = Transcript.model_validate_json(Path(options.transcript_path).read_text(encoding="utf-8"))
+        cached = self._transcript_cache
+        source_transcript = Path(options.transcript_path) if options.transcript_path else cached
+        if source_transcript is not None and source_transcript.is_file():
+            transcript = Transcript.model_validate_json(source_transcript.read_text(encoding="utf-8"))
             words = [word.model_copy(update={"index": index}) for index, word in enumerate(transcript.words)]
             return transcript.model_copy(update={"words": words})
         if cfg.selection.favor_fights:
@@ -479,12 +609,16 @@ class Pipeline:
         if spans is None:
             warnings.append("No energy peaks were found before transcription.")
         try:
-            return transcribe(
+            transcript = transcribe(
                 wav,
                 cfg,
                 spans if options.mode == "smart_skim" else None,
                 progress=lambda done: self._emit(self._job_id, "signals", "Reading speech", 0.62 + 0.30 * done),
             )
+            if cached is not None:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.write_text(transcript.model_dump_json(), encoding="utf-8")
+            return transcript
         except TranscriptRequired:
             raise
         except Exception as exc:
@@ -518,11 +652,7 @@ class Pipeline:
             return [Candidate.model_validate(item) for item in payload["kept"]], [Candidate.model_validate(item) for item in payload["review"]]
         peaks = pick_peaks(features["fused"], cfg)
         if options.focus_windows:
-            peaks = [
-                peak
-                for peak in peaks
-                if any(float(start) <= peak <= float(end) for start, end in options.focus_windows)
-            ]
+            peaks = [peak for peak in peaks if self._in_focus(peak, options.focus_windows)]
         self._emit(self._job_id, "select", "Scoring peaks", 0.2)
         kept, review = select_candidates(
             peaks,
@@ -587,7 +717,7 @@ class Pipeline:
         for flag in flags:
             if flag.action_taken == "cut":
                 cuts.extend(cut_ranges([flag], cfg))
-        edl = make_edl(candidate.start, candidate.end, candidate.punchline_ts, cuts)
+        edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts, min_len)
         remapped = remap_words(words, edl)
         output_flags = []
         for flag in flags:
@@ -631,8 +761,15 @@ class Pipeline:
             folder = run_dir / platform
             from clipforge.output.metadata import build_metadata, write_clip_files
 
+            shown = candidate.model_copy(
+                update={
+                    "start": self._vod_time(candidate.start),
+                    "end": self._vod_time(candidate.end),
+                    "punchline_ts": self._vod_time(candidate.punchline_ts),
+                }
+            )
             metadata = build_metadata(
-                candidate,
+                shown,
                 platform,
                 meta,
                 cfg,
@@ -650,6 +787,26 @@ class Pipeline:
             work = run_dir / "_work"
             work.mkdir(parents=True, exist_ok=True)
             body = work / f"{paths['mp4'].stem}_body.mp4"
+            reused = self._reuse_clip(request, meta, shown, platform, edl, paths)
+            if reused:
+                thumb = paths["mp4"].with_suffix(".jpg")
+                thumbs[(candidate.clip_id, platform)] = thumb.name
+                metadata.files = {key: str(path) for key, path in paths.items()}
+                metadata.files["source"] = str(task["media"])
+                paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                rendered.append(metadata)
+                self._emit(
+                    meta.vod_id or meta.login,
+                    "render",
+                    f"Rendered {paths['mp4'].name}",
+                    0.8,
+                    kind="clip_ready",
+                    file=str(paths["mp4"]),
+                    thumb=str(thumb),
+                    clip_id=candidate.clip_id,
+                    start_s=shown.start,
+                )
+                continue
             render_body(
                 task["media"],
                 body,
@@ -676,9 +833,19 @@ class Pipeline:
                 concat_body_outro(body, outro, paths["mp4"], cfg, encoder)
             else:
                 body.replace(paths["mp4"])
+            correct_loudness(paths["mp4"], cfg)
             problems = validate_output(paths["mp4"], cfg, preset, body_s=edl.duration_s, outro_s=outro_s)
             if problems:
-                raise ValidationFailed("; ".join(problems))
+                text = "; ".join(problems)
+                fast = (not cfg.encode.measure_loudness) or cfg.encode.concat_copy
+                fixable = any(token in text for token in ("loudness", "duration", "drift", "fps"))
+                if fast and fixable and not self._render_retried:
+                    self._render_retried = True
+                    cfg.encode.measure_loudness = True
+                    cfg.encode.concat_copy = False
+                    log_event(logger(), "render_retry")
+                    return self._render_one(task, request, meta, cfg, encoder, platforms, outro_s, run_dir)
+                raise ValidationFailed(text)
             thumb = paths["mp4"].with_suffix(".jpg")
             punch = source_to_output(candidate.punchline_ts - float(task.get("time_offset") or 0), edl) or 0.5
             run_ffmpeg(cfg, ["-ss", f"{max(0.1, punch):.3f}", "-i", str(paths["mp4"]), "-frames:v", "1", str(thumb)])
@@ -688,6 +855,7 @@ class Pipeline:
             metadata.files["edl"] = str(work / f"edl_{candidate.clip_id}.json")
             metadata.files["layout"] = str(work / f"layout_{candidate.clip_id}.json")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            self._store_clip(request, meta, shown, platform, edl, paths)
             rendered.append(metadata)
             self._render_done += 1
             self._emit(
@@ -695,8 +863,11 @@ class Pipeline:
                 "render",
                 f"Rendered {paths['mp4'].name}",
                 min(1.0, self._render_done / max(1, self._render_total)),
+                kind="clip_ready",
                 file=str(paths["mp4"]),
                 thumb=str(thumb),
+                clip_id=candidate.clip_id,
+                start_s=shown.start,
             )
         return rendered, thumbs
 
@@ -712,8 +883,49 @@ class Pipeline:
         duration = options.outro_duration_s if options.outro_duration_s is not None else self.config.outro.duration_s
         return float(min(self.config.outro.max_s, max(self.config.outro.min_s, duration)))
 
+    def _clip_cache_key(self, request: JobRequest, shown: Candidate, platform: str, edl: EDL) -> str:
+        return sha1_text(f"{shown.start:.2f}", platform, request.options.model_dump_json(), f"{edl.duration_s:.2f}")[:16]
+
+    def _reuse_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> bool:
+        """Copy a clip this VOD already rendered. A changed option misses the cache."""
+        import shutil
+
+        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        key = self._clip_cache_key(request, shown, platform, edl)
+        source = folder / f"{key}.mp4"
+        thumb = folder / f"{key}.jpg"
+        if not source.is_file() or source.stat().st_size < 1000 or not thumb.is_file():
+            return False
+        shutil.copyfile(source, paths["mp4"])
+        shutil.copyfile(thumb, paths["mp4"].with_suffix(".jpg"))
+        return True
+
+    def _store_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> None:
+        import shutil
+
+        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = self._clip_cache_key(request, shown, platform, edl)
+        shutil.copyfile(paths["mp4"], folder / f"{key}.mp4")
+        thumb = paths["mp4"].with_suffix(".jpg")
+        if thumb.is_file():
+            shutil.copyfile(thumb, folder / f"{key}.jpg")
+
+    def _in_focus(self, peak: float, windows: list[list[float]]) -> bool:
+        """True when a local peak falls inside one of the user's VOD ranges."""
+        when = self._vod_time(peak)
+        return any(float(start) <= when <= float(end) for start, end in windows)
+
+    def _vod_time(self, local_s: float) -> float:
+        """Map a time on the downloaded section back onto the VOD clock."""
+        for vod_start, local_start, length in self._spans:
+            if local_start - 0.05 <= local_s <= local_start + length + 0.05:
+                return vod_start + (local_s - local_start)
+        return local_s + self._vod_shift
+
     def _emit(self, job_id: str, stage: str, message: str, fraction: float, **payload) -> None:
         self._check()
+        kind = str(payload.pop("kind", "progress"))
         snap = self._progress.note(stage, fraction)
         payload = {
             **payload,
@@ -731,6 +943,7 @@ class Pipeline:
                 eta_seconds=snap.eta_seconds,
                 eta_label=snap.eta_label,
                 payload=payload,
+                kind=kind,
             )
         )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from clipforge.core.config import AppConfig
+from clipforge.core.errors import ClipForgeError
 from clipforge.core.ffmpeg import escape_filter_path, run_ffmpeg
 from clipforge.core.models import EDL, LayoutPlan, MediaProbe
 from clipforge.edit.captions import font_dir
@@ -28,9 +29,11 @@ def render_body(
     bleeps: list[tuple[float, float]],
 ) -> Path:
     """Encode the clip body without the outro."""
-    wav = dest.with_suffix(".analysis.wav")
-    _render_audio(source, wav, edl, config, audio_index, bleeps, measured=None, apply_loudnorm=False)
-    measured = measure(wav, config)
+    measured = None
+    if config.encode.measure_loudness:
+        wav = dest.with_suffix(".analysis.wav")
+        _render_audio(source, wav, edl, config, audio_index, bleeps, measured=None, apply_loudnorm=False)
+        measured = measure(wav, config)
     graph = _video_graph(edl, probe, plan, ass_path, config, audio_index, bleeps, measured)
     enc = config.encode
     run_ffmpeg(
@@ -114,7 +117,9 @@ def render_outro_video(card: Path, dest: Path, config: AppConfig, encoder: str) 
 
 
 def concat_body_outro(body: Path, outro: Path, dest: Path, config: AppConfig, encoder: str) -> Path:
-    """Re-encode the join so both sides share fps, pixel format, and audio layout."""
+    """Join the body and the outro. A matching pair is copied; otherwise it is re-encoded."""
+    if config.encode.concat_copy and _concat_copy(body, outro, dest, config):
+        return dest
     enc = config.encode
     fade = config.outro.audio_fade_s
     run_ffmpeg(
@@ -167,6 +172,27 @@ def _render_audio(
         config,
         ["-i", str(source), "-filter_complex", graph, "-map", "[aout]", str(dest)],
     )
+
+
+def _concat_copy(body: Path, outro: Path, dest: Path, config: AppConfig) -> bool:
+    listing = dest.with_suffix(".txt")
+
+    def line(path: Path) -> str:
+        text = path.resolve().as_posix().replace("'", "'\\''")
+        return f"file '{text}'\n"
+
+    listing.write_text(line(body) + line(outro), encoding="utf-8")
+    try:
+        run_ffmpeg(
+            config,
+            ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(dest)],
+        )
+    except ClipForgeError:
+        dest.unlink(missing_ok=True)
+        return False
+    finally:
+        listing.unlink(missing_ok=True)
+    return dest.is_file() and dest.stat().st_size > 0
 
 
 def _audio_graph(
@@ -225,7 +251,7 @@ def _video_graph(
     config: AppConfig,
     audio_index: int,
     bleeps: list[tuple[float, float]],
-    measured: dict[str, str],
+    measured: dict[str, str] | None,
 ) -> str:
     norm = ",".join(normalization_filters(probe, config.encode.fps))
     prefix = f"{norm},setpts=PTS-STARTPTS" if norm else "setpts=PTS-STARTPTS"

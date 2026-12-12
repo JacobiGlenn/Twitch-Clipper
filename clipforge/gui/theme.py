@@ -152,7 +152,7 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
         background: transparent;
         color: {c.text};
         border: {focus.ring_px}px solid transparent;
-        font-size: 20px;
+        font-size: {ty.body_large}px;
         min-width: {hit.min_px}px;
         min-height: {hit.min_px}px;
         padding: 0;
@@ -166,13 +166,21 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
         border-radius: {r.md}px;
         padding: {s.xs}px {s.sm}px;
         font-size: {ty.caption}px;
-        min-height: {hit.min_px - s.sm}px;
+        min-height: {hit.min_px}px;
     }}
     QPushButton#tagButton:checked {{
         border-color: {c.accent};
         color: {c.accent};
     }}
-    QPushButton#tagButton:focus {{ border-color: {c.focus}; }}
+    QPushButton#tagButton:focus {{ border: {focus.ring_px}px solid {c.focus}; }}
+    QDialog#aboutDialog {{
+        background: {c.surface};
+        color: {c.text};
+        border: 1px solid {c.border};
+    }}
+    QListWidget:focus {{
+        border: {focus.ring_px}px solid {c.focus};
+    }}
     QSlider::groove:horizontal {{
         height: 6px;
         background: {c.border};

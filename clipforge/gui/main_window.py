@@ -38,6 +38,7 @@ from clipforge.feedback.store import FeedbackStore
 from clipforge.gui.drop_zone import DropZone
 from clipforge.gui.feedback_review import FeedbackReviewView
 from clipforge.gui.fonts import load_ui_fonts
+from clipforge.gui.about_dialog import AboutDialog
 from clipforge.gui.job_view import JobView
 from clipforge.gui.library_view import LibraryView
 from clipforge.gui.logo import logo_pixmap
@@ -490,11 +491,8 @@ class MainWindow(QMainWindow):
         subprocess.run(["open", str(self.destination)], check=False)
 
     def _show_about(self) -> None:
-        QMessageBox.information(
-            self,
-            "About ClipForge",
-            f"ClipForge {__version__}\nMain author: Jacobi Glenn\nGitHub: JacobiGlenn",
-        )
+        dialog = AboutDialog(self)
+        dialog.exec()
 
     def _on_tab(self, key: str) -> None:
         """Show the page for a top-level tab."""

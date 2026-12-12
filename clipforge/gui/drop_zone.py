@@ -14,7 +14,7 @@ class DropZone(QLabel):
     files_dropped = Signal(list)
 
     def __init__(self) -> None:
-        super().__init__("Or drop a video file here.")
+        super().__init__("Drop a Twitch link or a video file here.")
         self.setAcceptDrops(False)
         self.setEnabled(False)
         self.setWordWrap(True)
@@ -25,7 +25,7 @@ class DropZone(QLabel):
         """Enable drops only after the destination is set."""
         self.setEnabled(ready)
         self.setAcceptDrops(ready)
-        self.setText("Or drop a video file here." if ready else "Drop a video file here once a folder is ready.")
+        self.setText("Drop a Twitch link or a video file here." if ready else "Drop a video once a folder is ready.")
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
         if self.isEnabled() and (event.mimeData().hasUrls() or event.mimeData().hasText()):
@@ -42,7 +42,9 @@ class DropZone(QLabel):
             else:
                 urls.append(url.toString())
         text = event.mimeData().text().strip()
-        if text.startswith("http") and text not in urls:
+        from clipforge.ingest.urlparse import looks_like_twitch_url
+
+        if (text.startswith("http") or looks_like_twitch_url(text)) and text not in urls:
             urls.append(text)
         if urls:
             self.urls_dropped.emit(urls)

@@ -30,7 +30,7 @@ Put the official Twitch glyph at `assets/brand/twitch_glyph.png` if you want it 
 
 ## Open the app
 
-Double-click **ClipForge** on the Desktop. Paste a Twitch link in the box in the middle and press **Continue**. The next screen confirms the video has picture and sound, how many clips to make, and which parts of the video to use. **Make clips** starts the run. **Back** returns to the previous screen, and **Watch progress** returns to the bar while clips are rendering. **Cancel** stops the download and the encode. Clips save to the **Files** folder in your home directory until you press **Change folder**.
+Double-click **ClipForge** on the Desktop. Paste a Twitch link or drop a video in the box, then press **Find clips**. Game, platforms, and clip count already have defaults; **Advanced** holds the rest. Clips appear in a grid as they finish. Click a card to open it in review. Check cards and press **Export selected**, or **Open folder**. **Watch progress** returns to the bar while clips are rendering. **Cancel** stops the download and the encode. Clips save to the **Files** folder in your home directory until you press **Change folder**. That folder is remembered.
 
 `clipforge gui` opens the same window from a terminal.
 

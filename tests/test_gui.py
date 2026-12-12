@@ -1,35 +1,72 @@
-"""The home screen is a centered link box, and clips default to Files."""
+"""The home screen is one box, defaults, and a live results grid."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtWidgets import QApplication
 
+from clipforge.core.events import ProgressEvent
+from clipforge.core.models import ClipMetadata
 from clipforge.core.paths import default_files_dir
+from clipforge.gui.clip_cards import card_from_clip_file, cards_from_event, cards_from_folder
 from clipforge.gui.main_window import MainWindow
 
 
+def _app() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+def _clip_json(path: Path, clip_id: int, platform: str, title: str = "Watch This Moment") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mp4 = path.with_suffix(".mp4")
+    mp4.write_bytes(b"fake")
+    jpg = path.with_suffix(".jpg")
+    jpg.write_bytes(
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+    )
+    meta = ClipMetadata(
+        clip_id=clip_id,
+        platform=platform,
+        streamer="tester",
+        source_start="0:00:01",
+        source_end="0:00:12",
+        source_start_s=1,
+        source_end_s=12,
+        clip_length_s=11,
+        outro_length_s=0,
+        virality_score=8.4,
+        reasons=["loud", "chat spike"],
+        biggest_retention_risk="none",
+        primary_category="funny",
+        categories=["funny"],
+        platform_fit={platform: 8},
+        hook_title=title,
+        layout="stack",
+        files={"mp4": str(mp4)},
+    )
+    path.write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
-    _app = QApplication.instance() or QApplication([])
+    _app()
     window = MainWindow(app_config, skip_wizard=True)
     assert window.link_input.placeholderText().startswith("https://www.twitch.tv/videos/")
-    assert window.start.text() == "Continue"
+    assert window.start.text() == "Find clips"
     assert window.start.isEnabled() is False
+    assert window.options.isHidden()
+    assert window.more.text() == "Advanced"
     window.set_destination(tmp_path)
     window.link_input.setText("https://www.twitch.tv/videos/1")
     assert window.start.isEnabled() is True
-    assert window.options.platforms["tiktok"].isChecked()
+    assert window._source() == ("https://www.twitch.tv/videos/1", True)
+    window.link_input.setText("twitch.tv/videos/1")
+    assert window._source() == ("https://twitch.tv/videos/1", True)
+    assert window.game_value() == app_config.gui.default_game
+    assert window.clip_limit() == app_config.gui.default_max_clips
+    assert window.platform_chips["tiktok"].isChecked()
     assert "free" in window.space_label.text()
-    assert window.confirm.make_button.text() == "Make clips"
-    assert window.confirm.test_button.text() == "Make one test clip"
-    assert window.confirm.game_value() == "valorant"
-    assert window.confirm.unlimited.text() == "As many as it finds"
-    window.confirm.unlimited.setChecked(True)
-    assert window.confirm.clip_limit() is None
-    window.confirm._duration = 600
-    window.confirm.part_start.setText("0:10")
-    window.confirm.part_end.setText("1:00")
-    window.confirm._add_part()
-    assert window.confirm.windows() == [[10.0, 60.0]]
     assert window.job_view.back_button.text() == "Back"
     assert window.job_view.cancel_button.text() == "Cancel"
     assert "Get the video" in window.job_view.checklist.text()
@@ -42,9 +79,120 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert window.review.player.play.text() == "Play"
     assert window.review.zoom.minimum() < 100
     assert window.review.zoom.maximum() > 100
-    window.confirm.back.emit()
     assert window.stack.currentWidget() is window.home_page
+
+
+def test_advanced_drawer_holds_the_rest(app_config) -> None:
+    _app()
+    window = MainWindow(app_config, skip_wizard=True)
+    assert window.options.isHidden()
+    window.more.setChecked(True)
+    assert window.options.isHidden() is False
+    assert window.options.platforms["tiktok"].isChecked()
+    window.more.setChecked(False)
+    assert window.options.isHidden()
+
+
+def test_empty_and_error_copy(tmp_path, app_config) -> None:
+    _app()
+    window = MainWindow(app_config, skip_wizard=True)
+    window.set_destination(tmp_path)
+    assert "Paste a Twitch link" in window.results.empty.text()
+    window._find_clips()
+    assert window.banner.isHidden() is False
+    assert "Paste a Twitch link" in window.banner.text()
+    window._failed("That VOD is private or expired.")
+    assert window.banner.text() == "That VOD is private or expired."
+    assert window.stack.currentWidget() is window.home_page
+
+
+def test_results_fill_from_pipeline_events(tmp_path, app_config) -> None:
+    _app()
+    window = MainWindow(app_config, skip_wizard=True)
+    window.set_destination(tmp_path)
+    tiktok = _clip_json(tmp_path / "run" / "tiktok" / "001_clip.json", 1, "tiktok", "Nice One Ace")
+    instagram = _clip_json(tmp_path / "run" / "instagram_reels" / "001_clip.json", 1, "instagram_reels", "Nice One Ace")
+    window._on_event(
+        ProgressEvent(
+            job_id="job",
+            stage="render",
+            message="Rendered tiktok",
+            fraction=0.8,
+            kind="clip_ready",
+            payload={"file": str(tiktok.with_suffix(".mp4")), "thumb": str(tiktok.with_suffix(".jpg")), "clip_id": 1},
+        )
+    )
+    assert window.results.count() == 1
+    card = window.results.card(1)
+    assert card is not None
+    assert card.hook_title == "Nice One Ace"
+    assert card.score == 8.4
+    assert card.duration_s == 11
+    assert card.platforms == ["tiktok"]
+    window._on_event(
+        ProgressEvent(
+            job_id="job",
+            stage="render",
+            message="Rendered instagram",
+            fraction=0.9,
+            payload={"file": str(instagram.with_suffix(".mp4")), "platform": "instagram_reels", "clip_id": 1},
+        )
+    )
+    card = window.results.card(1)
+    assert card is not None
+    assert "instagram_reels" in card.platforms
+    window.results.select_all(True)
+    assert len(window.results.selected()) == 1
+    window._export_selected()
+    exported = list((tmp_path / app_config.gui.export_folder_name).glob("*.mp4"))
+    assert exported
+
+
+def test_click_opens_review(tmp_path, app_config) -> None:
+    _app()
+    window = MainWindow(app_config, skip_wizard=True)
+    window.set_destination(tmp_path)
+    json_path = _clip_json(tmp_path / "run" / "tiktok" / "002_clip.json", 2, "tiktok")
+    window.results.upsert(card_from_clip_file(json_path, app_config))
+    window._open_clip(2)
+    assert window.stack.currentWidget() is window.review_page
+    assert window.review.list.count() >= 1
+
+
+def test_progressive_payload_without_files(app_config) -> None:
+    event = ProgressEvent(
+        job_id="job",
+        stage="select",
+        message="Found a moment",
+        fraction=0.4,
+        payload={
+            "clip_id": 7,
+            "hook_title": "Clutch Round Win",
+            "score": 9.1,
+            "duration_s": 14,
+            "platforms": ["tiktok", "instagram_reels"],
+        },
+    )
+    cards = cards_from_event(event, app_config)
+    assert len(cards) == 1
+    assert cards[0].clip_id == 7
+    assert cards[0].hook_title == "Clutch Round Win"
+    assert cards[0].platforms == ["tiktok", "instagram_reels"]
+
+
+def test_folder_rebuild(tmp_path, app_config) -> None:
+    _clip_json(tmp_path / "show" / "tiktok" / "003_clip.json", 3, "tiktok")
+    _clip_json(tmp_path / "show" / "facebook_reels" / "003_clip.json", 3, "facebook_reels")
+    cards = cards_from_folder(tmp_path, app_config)
+    assert len(cards) == 1
+    assert set(cards[0].platforms) == {"tiktok", "facebook_reels"}
 
 
 def test_default_folder_is_files() -> None:
     assert default_files_dir().name == "Files"
+
+
+def test_gui_defaults_live_in_yaml(app_config) -> None:
+    assert app_config.gui.default_max_clips == 8
+    assert app_config.gui.default_game == "valorant"
+    assert "tiktok" in app_config.gui.default_platforms

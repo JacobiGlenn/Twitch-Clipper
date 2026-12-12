@@ -278,6 +278,16 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
         background: {c.danger};
         border-color: {c.danger};
     }}
+    QLabel#statusChip[tone="cancelled"] {{
+        color: {c.text};
+        background: {c.surface_raise};
+        border-color: {c.border_strong};
+    }}
+    QLabel#statusChip[tone="idle"] {{
+        color: {c.text_muted};
+        background: {c.surface};
+        border-color: {c.border};
+    }}
     QFrame#emptyState, QFrame#toastBar {{
         background: {c.surface};
         border: 1px solid {c.border};

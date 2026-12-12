@@ -96,7 +96,7 @@ class Card(QFrame):
 
 
 class StatusChip(QLabel):
-    """Idle, running, done, or failed."""
+    """Idle, running, done, failed, or cancelled."""
 
     def __init__(self, text: str = "Idle", parent: QWidget | None = None) -> None:
         super().__init__(text, parent)

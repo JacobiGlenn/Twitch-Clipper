@@ -647,6 +647,9 @@ class MainWindow(QMainWindow):
             llm_provider=self.options.llm_value(),  # type: ignore[arg-type]
             streamer_login=login,
             focus_windows=[],
+            background_music=self.options.music.enabled.isChecked(),
+            music_level=self.options.music.music_gain(),
+            source_audio_level=self.options.music.source_gain(),
         )
         if is_url:
             request = JobRequest(destination=str(self.destination), url=source, files=[], options=options)

@@ -1,0 +1,142 @@
+"""Per-clip JSON, post text, SRT copy, and index.csv."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+from clipforge.core.config import AppConfig
+from clipforge.core.models import Candidate, ClipMetadata, SensitiveFlag, VodMetadata, WordToken
+from clipforge.core.util import format_hms, format_twitch_t
+from clipforge.output.layout import clip_stem
+
+
+def build_metadata(
+    candidate: Candidate,
+    platform: str,
+    meta: VodMetadata,
+    config: AppConfig,
+    *,
+    layout: str,
+    outro_s: float,
+    flags: list[SensitiveFlag],
+    low_source: bool,
+    files: dict[str, str],
+    words: list[WordToken] | None = None,
+    clip_length_s: float | None = None,
+) -> ClipMetadata:
+    """Assemble the JSON record that sits beside the mp4."""
+    preset = config.platforms[platform]
+    judgement = candidate.judgement
+    virality = judgement.virality
+    deep = None
+    if meta.vod_id:
+        deep = config.twitch.deep_link_template.format(
+            vod_id=meta.vod_id,
+            timecode=format_twitch_t(candidate.start),
+        )
+    categories = [judgement.primary_category, *judgement.secondary_categories]
+    return ClipMetadata(
+        clip_id=candidate.clip_id,
+        platform=platform,
+        source_url=meta.url,
+        vod_id=meta.vod_id,
+        streamer=meta.login,
+        source_start=format_hms(candidate.start),
+        source_end=format_hms(candidate.end),
+        source_start_s=candidate.start,
+        source_end_s=candidate.end,
+        deep_link=deep,
+        clip_length_s=round(clip_length_s if clip_length_s is not None else candidate.end - candidate.start, 3),
+        outro_length_s=outro_s,
+        virality_score=virality.score if virality else candidate.score,
+        reasons=list(virality.reasons) if virality else [],
+        biggest_retention_risk=virality.biggest_retention_risk if virality else "",
+        primary_category=judgement.primary_category,
+        categories=categories,
+        platform_fit={key: fit.score for key, fit in judgement.platform_fit.items()},
+        hook_title=judgement.hook_title,
+        layout=layout,
+        flags=flags,
+        needs_review=judgement.needs_context or judgement.primary_category == "drama_controversial" or bool(flags),
+        music_risk=candidate.music_risk,
+        low_source_quality=low_source,
+        llm_used=judgement.llm_used,
+        confidence=virality.confidence if virality else "heuristic",
+        words=words or [],
+        files=files,
+    )
+
+
+def write_clip_files(
+    directory: Path,
+    candidate: Candidate,
+    platform: str,
+    config: AppConfig,
+    metadata: ClipMetadata,
+    srt_text: str,
+) -> dict[str, Path]:
+    """Write JSON, post text, and SRT next to where the mp4 will live."""
+    preset = config.platforms[platform]
+    stem = clip_stem(
+        candidate.clip_id,
+        metadata.virality_score,
+        metadata.primary_category,
+        metadata.hook_title,
+        preset.suffix,
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = {
+        "json": directory / f"{stem}.json",
+        "srt": directory / f"{stem}.srt",
+        "post": directory / f"{stem}_post.txt",
+        "mp4": directory / f"{stem}.mp4",
+    }
+    paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    paths["srt"].write_text(srt_text, encoding="utf-8")
+    caption = candidate.judgement.post_captions.get(platform, metadata.hook_title)
+    paths["post"].write_text(caption + "\n", encoding="utf-8")
+    return paths
+
+
+def write_index(path: Path, rows: list[ClipMetadata]) -> Path:
+    """One row per rendered platform file. clip_id matches across platforms."""
+    fields = [
+        "clip_id",
+        "platform",
+        "score",
+        "primary_category",
+        "source_start",
+        "source_end",
+        "clip_length_s",
+        "outro_length_s",
+        "hook_title",
+        "needs_review",
+        "music_risk",
+        "low_source_quality",
+        "deep_link",
+        "file",
+    ]
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {
+                    "clip_id": f"{row.clip_id:03d}",
+                    "platform": row.platform,
+                    "score": f"{row.virality_score:.1f}",
+                    "primary_category": row.primary_category,
+                    "source_start": row.source_start,
+                    "source_end": row.source_end,
+                    "clip_length_s": row.clip_length_s,
+                    "outro_length_s": row.outro_length_s,
+                    "hook_title": row.hook_title,
+                    "needs_review": row.needs_review,
+                    "music_risk": row.music_risk,
+                    "low_source_quality": row.low_source_quality,
+                    "deep_link": row.deep_link or "",
+                    "file": row.files.get("mp4", ""),
+                }
+            )
+    return path

@@ -133,12 +133,17 @@ def select_candidates(
             llm_used=False,
             reject_reason="needs_context" if needs_context else None,
         )
+        action = 0.0
+        burst = features.get("audio_burst")
+        if burst is not None:
+            action = _max(burst, start, end, hz)
         candidate = Candidate(
             clip_id=0,
             start=start,
             end=end,
             punchline_ts=punchline,
             score=virality.score,
+            action_score=action,
             judgement=judgement,
             review_only=needs_context or virality.score < floor,
             music_fraction=music,

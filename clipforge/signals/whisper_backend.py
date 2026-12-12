@@ -130,7 +130,7 @@ def _device(config: AppConfig) -> tuple[str, str]:
 
 
 def _cut(audio_path: Path, start: float, end: float, config: AppConfig) -> Path:
-    dest = audio_path.with_name(f"{audio_path.stem}_{int(start)}_{int(end)}.wav")
+    dest = audio_path.with_name(f"{audio_path.stem}_{int(round(start * 1000))}_{int(round(end * 1000))}.wav")
     run_ffmpeg(
         config,
         ["-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(audio_path), "-ac", "1", "-ar", "16000", str(dest)],

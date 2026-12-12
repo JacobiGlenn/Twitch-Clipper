@@ -62,6 +62,10 @@ def apply_game(config: AppConfig, name: str | None) -> AppConfig:
         weights = cfg.signals.weights.model_dump()
         weights.update({key: value for key, value in profile.weights.items() if key in weights})
         cfg.signals.weights = type(cfg.signals.weights).model_validate(weights)
+    if profile.scoring_weights:
+        scored = cfg.scoring.weights.model_dump()
+        scored.update({key: value for key, value in profile.scoring_weights.items() if key in scored})
+        cfg.scoring.weights = type(cfg.scoring.weights).model_validate(scored)
     if profile.platform_min_s is not None or profile.platform_max_s is not None:
         for preset in cfg.platforms.values():
             if profile.platform_min_s is not None:

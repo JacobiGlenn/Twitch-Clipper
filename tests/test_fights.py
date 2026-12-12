@@ -22,6 +22,8 @@ def test_valorant_profile_does_not_pad_to_a_monologue(app_config) -> None:
     assert cfg.selection.clip_min_s == 8
     assert cfg.selection.lead_s == 2
     assert cfg.signals.weights.audio_burst > cfg.signals.weights.transcript_excitement
+    assert cfg.scoring.weights.action > cfg.scoring.weights.standalone
+    assert cfg.scoring.weights.action > cfg.scoring.weights.hook
     assert cfg.platforms["facebook_reels"].min_length_s == 8
     assert 0.70 <= cfg.captions.y_fraction < 0.76
     assert apply_game(app_config, "general").captions.y_fraction == app_config.captions.y_fraction

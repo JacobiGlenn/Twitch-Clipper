@@ -38,6 +38,9 @@ def score_window(
     standalone = _clip01(speech_fraction / max(config.selection.min_speech_fraction, 1e-6))
     rewatch = _clip01(0.6 * emotion + (0.4 if combo else 0.0))
     technical = _clip01(1 - silence_fraction - music_fraction)
+    burst = _squash(_peak(features.get("audio_burst"), start, end, hz))
+    motion = _squash(_peak(features.get("visual_motion"), start, end, hz))
+    action = _clip01(max(burst, 0.65 * motion, 0.55 * payoff if burst >= config.scoring.action_burst_floor else 0.0))
     parts = {
         "hook": hook,
         "payoff": payoff,
@@ -45,9 +48,12 @@ def score_window(
         "standalone": standalone,
         "rewatch": rewatch,
         "technical": technical,
+        "action": action,
     }
     weights = config.scoring.weights
-    total = sum(getattr(weights, name) * value for name, value in parts.items())
+    total = sum(getattr(weights, name, 0.0) * value for name, value in parts.items())
+    if action < config.scoring.action_burst_floor and speech_fraction >= max(config.selection.min_speech_fraction, 0.2):
+        total *= config.scoring.commentary_only_scale
     score = 1 + 9 * _clip01(total)
     ranked = sorted(parts.items(), key=lambda item: item[1], reverse=True)
     reasons = [_reason(name, value) for name, value in ranked if value >= 0.45][:4]
@@ -94,6 +100,7 @@ def _reason(name: str, value: float) -> str:
         "standalone": "There is enough speech for the moment to stand alone.",
         "rewatch": "More than one signal agrees, which helps a rewatch.",
         "technical": "The window is mostly free of dead air and music.",
+        "action": "Gunfire or on-screen motion marks a fight, not just talking.",
     }[name]
     if value < 0.45:
         return text.replace("lands", "only partly lands").replace("enough", "limited")
@@ -108,4 +115,5 @@ def _risk(name: str) -> str:
         "standalone": "A cold viewer may miss who or what this is about.",
         "rewatch": "There is little reason to replay or share it.",
         "technical": "Dead air or a noisy stretch may make people leave.",
+        "action": "The window is mostly talk, so a fight clip may beat it.",
     }[name]

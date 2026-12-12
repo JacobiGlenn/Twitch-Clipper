@@ -26,7 +26,7 @@ def _compat_pyav() -> None:
     av.open = open_compat  # type: ignore[method-assign]
 
 
-def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, float]] | None = None) -> Transcript:
+def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, float]] | None = None, progress=None) -> Transcript:
     """Transcribe the whole file, or only the given source spans."""
     try:
         from faster_whisper import WhisperModel
@@ -45,7 +45,10 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
         model = WhisperModel(config.whisper.model, device="cpu", compute_type=config.whisper.compute_type_cpu)
     words: list[WordToken] = []
     ranges = spans or [(0.0, 10**9)]
-    for start, end in ranges:
+    total = max(1, len(ranges))
+    for index, (start, end) in enumerate(ranges):
+        if progress is not None:
+            progress(index / total)
         piece = audio_path if spans is None else _cut(audio_path, start, end, config)
         offset = 0.0 if spans is None else start
         segments, _info = model.transcribe(
@@ -68,8 +71,12 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
                         index=len(words),
                     )
                 )
+        if progress is not None:
+            progress((index + 1) / total)
         if spans is None:
             break
+    if progress is not None:
+        progress(1.0)
     return Transcript(words=words, language=config.whisper.language, source="faster-whisper")
 
 

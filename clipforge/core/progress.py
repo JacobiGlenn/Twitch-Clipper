@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -63,6 +64,7 @@ class ProgressTracker:
         self._clock = clock
         self._weights = config.stage_weights.model_dump()
         self._order = list(self._weights)
+        self._lock = threading.Lock()
         self.reset()
 
     def reset(self) -> None:
@@ -92,17 +94,22 @@ class ProgressTracker:
     def note(self, stage: str, fraction: float, now: float | None = None) -> ProgressSnapshot:
         """Record a stage fraction and return the weighted snapshot."""
         stamp = self._clock() if now is None else now
-        if stage in self._stage:
-            self._stage[stage] = max(self._stage[stage], clamp01(fraction))
-        inner = self._weighted()
-        scaled = (self._source_index + inner) / self._source_count
-        self.overall = max(self.overall, clamp01(scaled))
-        self._observe(stamp)
-        return self.tick(stamp, stage=stage)
+        with self._lock:
+            if stage in self._stage:
+                self._stage[stage] = max(self._stage[stage], clamp01(fraction))
+            inner = self._weighted()
+            scaled = (self._source_index + inner) / self._source_count
+            self.overall = max(self.overall, clamp01(scaled))
+            self._observe(stamp)
+            return self._tick_unlocked(stamp, stage=stage)
 
     def tick(self, now: float | None = None, stage: str | None = None) -> ProgressSnapshot:
         """Refresh the ETA while the bar is idle so a stall can still grow slowly."""
         stamp = self._clock() if now is None else now
+        with self._lock:
+            return self._tick_unlocked(stamp, stage=stage)
+
+    def _tick_unlocked(self, stamp: float, stage: str | None = None) -> ProgressSnapshot:
         eta = self._eta_now(stamp)
         label = None if eta is None else format_eta_range(eta, self.config.eta.range_slack)
         current = stage or self._current_stage()

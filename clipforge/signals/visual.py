@@ -11,14 +11,16 @@ from clipforge.core.ffmpeg import run_ffmpeg
 from clipforge.core.logging import log_event, logger
 
 
-def visual_series(path: Path, duration_s: float, config: AppConfig) -> dict[str, np.ndarray]:
+def visual_series(path: Path, duration_s: float, config: AppConfig, progress=None) -> dict[str, np.ndarray]:
     """Downscaled frame-difference motion plus scene-cut impulses."""
-    motion, static = _motion(path, duration_s, config)
+    motion, static = _motion(path, duration_s, config, progress=progress)
     cuts = scene_cuts(path, duration_s, config)
+    if progress is not None:
+        progress(1.0)
     return {"visual_motion": motion, "visual_static": static, "visual_cut": cuts}
 
 
-def _motion(path: Path, duration_s: float, config: AppConfig) -> tuple[np.ndarray, np.ndarray]:
+def _motion(path: Path, duration_s: float, config: AppConfig, progress=None) -> tuple[np.ndarray, np.ndarray]:
     import cv2
 
     capture = cv2.VideoCapture(str(path))
@@ -28,6 +30,7 @@ def _motion(path: Path, duration_s: float, config: AppConfig) -> tuple[np.ndarra
     fps = capture.get(cv2.CAP_PROP_FPS) or config.signals.visual_sample_hz
     step = max(1, int(round(fps / config.signals.visual_sample_hz)))
     width = config.signals.visual_proxy_width
+    total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     prev = None
     values: list[float] = []
     index = 0
@@ -40,6 +43,8 @@ def _motion(path: Path, duration_s: float, config: AppConfig) -> tuple[np.ndarra
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
             values.append(0.0 if prev is None else float(np.mean(np.abs(gray - prev))))
             prev = gray
+            if progress is not None and total > 0 and index % (step * 8) == 0:
+                progress(min(0.95, index / total))
         index += 1
     capture.release()
     sampled = np.asarray(values, dtype=np.float64) if values else np.zeros(1)

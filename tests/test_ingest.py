@@ -1,0 +1,94 @@
+"""URL parsing, section planning, chat normalisation, and download errors."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from clipforge.core.errors import VodUnavailableError
+from clipforge.ingest.chat import load_chat
+from clipforge.ingest.downloader import YtDlpDownloader
+from clipforge.ingest.sections import format_td_time, format_ytdlp_section, plan_sections
+from clipforge.ingest.twitch_meta import classify_download_error
+from clipforge.ingest.urlparse import parse_twitch_url
+
+
+def test_parse_vod_and_clip() -> None:
+    vod = parse_twitch_url("https://www.twitch.tv/videos/1234567890?t=1h2m3s")
+    assert vod.kind == "vod"
+    assert vod.vod_id == "1234567890"
+    assert vod.start_hint_s > 3600
+    clip = parse_twitch_url("https://clips.twitch.tv/KindSlug")
+    assert clip.kind == "clip"
+    assert clip.clip_slug == "KindSlug"
+
+
+def test_sections_merge_and_formats() -> None:
+    ranges = plan_sections([(10.0, 20.0), (40.0, 50.0)], pad_s=12, duration_s=100, merge_gap_s=2)
+    assert ranges[0][0] == 0
+    assert ranges[0][1] > 40
+    assert format_ytdlp_section(10, 70).startswith("*")
+    assert format_td_time(12) == "12.000s"
+
+
+def test_chat_json_and_text(tmp_path: Path) -> None:
+    raw = {
+        "comments": [
+            {
+                "content_offset_seconds": 4.5,
+                "commenter": {"display_name": "Ada"},
+                "message": {
+                    "body": "KEKW",
+                    "emoticons": [{"begin": 0, "end": 3}],
+                    "fragments": [{"emote": {"emoticon_id": "25"}, "text": "KEKW"}],
+                    "user_badges": [{"_id": "mod"}],
+                },
+            }
+        ]
+    }
+    path = tmp_path / "chat.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    log = load_chat(path, offset_s=1)
+    assert log.messages[0].t == pytest.approx(5.5)
+    assert log.messages[0].emotes
+    text = tmp_path / "chat.txt"
+    text.write_text("12.0 viewer: hello\n", encoding="utf-8")
+    plain = load_chat(text)
+    assert plain.messages[0].text == "hello"
+
+
+def test_sub_only_is_a_clear_error() -> None:
+    error = classify_download_error("unauthorized_entitlements")
+    assert isinstance(error, VodUnavailableError)
+    assert "subscriber" in error.user_message.lower()
+
+
+def test_downloader_uses_section_ranges(monkeypatch, tmp_path: Path) -> None:
+    seen: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen["opts"] = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            (tmp_path / "source.mp4").write_bytes(b"fake")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYDL)
+    downloader = YtDlpDownloader()
+    downloader.download(
+        "https://www.twitch.tv/videos/1",
+        tmp_path / "source.mp4",
+        fmt="best",
+        sections=[(1.0, 4.0)],
+        cookies=None,
+        config=None,  # type: ignore[arg-type]
+    )
+    assert "download_ranges" in seen["opts"]

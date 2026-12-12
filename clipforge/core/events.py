@@ -15,9 +15,12 @@ class ProgressEvent(BaseModel):
     stage: str
     message: str
     fraction: float = Field(ge=0, le=1)
+    overall: float | None = Field(default=None, ge=0, le=1)
     eta_seconds: float | None = None
+    eta_label: str | None = None
     level: Literal["info", "warning", "error"] = "info"
     payload: dict[str, Any] = Field(default_factory=dict)
+    kind: str = "progress"
 
 
 EventSink = Callable[[ProgressEvent], None]

@@ -20,6 +20,11 @@ def style_sheet() -> str:
         font-size: 15px;
     }
     QLabel#stageTitle { font-size: 28px; font-weight: 600; background: transparent; }
+    QLabel#stageChecklist {
+        color: #d9d3c7;
+        font-size: 14px;
+        line-height: 1.4;
+    }
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget, QTableWidget {
         background: #1e1c19;
         color: #f4f0e6;
@@ -64,6 +69,17 @@ def style_sheet() -> str:
         border: none;
         text-align: left;
         padding: 2px 0;
+    }
+    QSlider::groove:horizontal {
+        height: 6px;
+        background: #3a362f;
+        border-radius: 3px;
+    }
+    QSlider::handle:horizontal {
+        width: 14px;
+        margin: -5px 0;
+        background: #ff5c2a;
+        border-radius: 7px;
     }
     QPushButton#textButton:hover, QPushButton#chooseDestination:hover { color: #ffffff; }
     QPushButton#textButton:checked { color: #ff5c2a; }

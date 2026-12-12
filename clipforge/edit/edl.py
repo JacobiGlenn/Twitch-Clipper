@@ -37,13 +37,57 @@ def shift_edl(edl: EDL, offset_s: float) -> EDL:
     )
 
 
-def guard_window(start: float, end: float, punchline: float, cuts: list[tuple[float, float]]) -> EDL:
-    """Keep the whole window when cuts would leave only a sliver of a fight."""
+def guard_window(
+    start: float,
+    end: float,
+    punchline: float,
+    cuts: list[tuple[float, float]],
+    min_s: float = 0,
+) -> EDL:
+    """Keep the whole window when cuts would drop it under the clip minimum."""
     edl = make_edl(start, end, punchline, cuts)
     window = end - start
-    if window > 1 and edl.duration_s < max(4.0, window * 0.5):
+    floor = max(min_s, 4.0 if window > 1 else 0.0)
+    if window + 1e-3 >= min_s and edl.duration_s + 1e-3 < max(floor, window * 0.5):
         return make_edl(start, end, punchline, [])
     return edl
+
+
+def apply_output_trim(edl: EDL, trim_start_s: float, trim_end_s: float) -> EDL:
+    """Keep only the output window between trim_start_s and trim_end_s."""
+    from clipforge.edit.remap import output_to_source
+
+    start = output_to_source(max(0.0, trim_start_s), edl)
+    end = output_to_source(max(trim_start_s, trim_end_s), edl)
+    if start is None or end is None or end <= start:
+        return edl
+    kept: list[EDLSegment] = []
+    for segment in edl.segments:
+        src_start = max(segment.src_start, start)
+        src_end = min(segment.src_end, end)
+        if src_end - src_start > 0.04:
+            kept.append(segment.model_copy(update={"src_start": src_start, "src_end": src_end}))
+    if not kept:
+        return edl
+    return edl.model_copy(update={"segments": kept, "source_start": kept[0].src_start, "source_end": kept[-1].src_end})
+
+
+def apply_word_cuts(edl: EDL, spans: list[tuple[float, float]]) -> EDL:
+    """Drop source spans that correspond to words the editor marked for cutting."""
+    cuts = [(start, end) for start, end in spans if end > start]
+    if not cuts:
+        return edl
+    spans_kept = subtract_ranges(edl.source_start, edl.source_end, cuts)
+    kept = []
+    for span_start, span_end in spans_kept:
+        for segment in edl.segments:
+            src_start = max(segment.src_start, span_start)
+            src_end = min(segment.src_end, span_end)
+            if src_end - src_start > 0.04:
+                kept.append(EDLSegment(src_start=src_start, src_end=src_end, transition=segment.transition))
+    if not kept:
+        return edl
+    return edl.model_copy(update={"segments": kept, "source_start": kept[0].src_start, "source_end": kept[-1].src_end})
 
 
 def make_edl(start: float, end: float, punchline: float, cuts: list[tuple[float, float]]) -> EDL:

@@ -93,8 +93,14 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = config
         self.setWindowTitle("ClipForge")
-        self.resize(config.gui.window_width, config.gui.window_height)
-        self.setMinimumSize(config.gui.window_min_width, config.gui.window_min_height)
+        self.resize(
+            max(config.gui.window_width, config.editor.window_width),
+            max(config.gui.window_height, config.editor.window_height),
+        )
+        self.setMinimumSize(
+            max(config.gui.window_min_width, config.editor.window_min_width),
+            max(config.gui.window_min_height, config.editor.window_min_height),
+        )
         self.setStyleSheet(style_sheet())
         self.destination: Path | None = None
         self.file_paths: list[str] = []
@@ -109,11 +115,11 @@ class MainWindow(QMainWindow):
         self._build_setup()
         self._build_confirm()
         self._build_job()
-        self.review = ReviewView()
+        self.review = ReviewView(config)
         self.review.rerender_requested.connect(self._rerender_captions)
+        self.review.export_requested.connect(self._export_clip)
         self.review.back.connect(self._back_home)
-        self.review.open_folder.connect(self._open_destination)
-        self.review_page = self._scroll(self.review)
+        self.review_page = self.review
         self.stack.addWidget(self.review_page)
         if not skip_wizard:
             settings = load_settings(config)
@@ -303,7 +309,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.confirm_page)
 
     def _build_job(self) -> None:
-        self.job_view = JobView()
+        self.job_view = JobView(self.config)
         self.job_view.cancel_button.clicked.connect(self._cancel)
         self.job_view.back.connect(self._back_home)
         self.job_view.open_folder.connect(self._open_destination)
@@ -456,14 +462,29 @@ class MainWindow(QMainWindow):
 
     def _show_review(self) -> None:
         if self.destination is not None:
-            self.review.load_folder(self.destination)
+            run = self._latest_run_dir()
+            self.review.load_folder(run or self.destination)
         self.stack.setCurrentWidget(self.review_page)
+
+    def _latest_run_dir(self) -> Path | None:
+        """Most recently written run folder under the destination."""
+        if self.destination is None or not self.destination.is_dir():
+            return None
+        runs = [
+            path
+            for path in self.destination.iterdir()
+            if path.is_dir() and not path.name.startswith(".") and path.name != "_incoming"
+        ]
+        if not runs:
+            return None
+        return max(runs, key=lambda path: path.stat().st_mtime)
 
     def _open_clip(self, clip_id: int) -> None:
         card = self.results.card(clip_id)
         if card is None or self.destination is None:
             return
-        self.review.load_folder(self.destination)
+        run = self._latest_run_dir()
+        self.review.load_folder(run or self.destination)
         target = card.review_path()
         if target:
             for row in range(self.review.list.count()):
@@ -546,10 +567,7 @@ class MainWindow(QMainWindow):
 
     def _tick(self) -> None:
         elapsed = time.monotonic() - self._started
-        eta = None
-        if self.job_view.overall > self.config.gui.eta_min_fraction:
-            eta = elapsed * (1 - self.job_view.overall) / self.job_view.overall
-        self.job_view.set_elapsed(elapsed, eta)
+        self.job_view.set_elapsed(elapsed)
 
     def _cancel(self) -> None:
         self.job_view.stage.setText("Stopping")
@@ -581,38 +599,53 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.home_page)
 
     def _rerender_captions(self, metadata_path: str) -> None:
-        """Burn the edited words into the selected clip again."""
-        import json
-
+        """Re-encode the open clip with the editor overrides."""
         from clipforge.core.errors import ClipForgeError
-        from clipforge.core.models import WordToken
-        from clipforge.core.pipeline import rerender_words
+        from clipforge.core.pipeline import rerender_clip
 
         path = Path(metadata_path)
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        words = [WordToken.model_validate(word) for word in payload.get("words") or []]
+        self.review.status.setText("Re-rendering this clip…")
+        self.review.rerender.setEnabled(False)
         try:
-            rerender_words(self.config, path, words)
+            rerender_clip(self.config, path)
         except ClipForgeError as exc:
             self._show_error(exc.user_message)
             QMessageBox.warning(self, "ClipForge", exc.user_message)
+            self.review.status.setText(exc.user_message)
         else:
-            self.job_view.detail.setText("Captions were burned again.")
+            self.job_view.detail.setText("This clip was rendered again.")
+            self.review.status.setText("Re-render finished.")
+            self.review.reload_current()
+        finally:
+            self.review.rerender.setEnabled(True)
+
+    def _export_clip(self, metadata_path: str) -> None:
+        """Copy the selected platform files to a folder the user picks."""
+        from clipforge.core.pipeline import export_clip_files
+
+        chosen = QFileDialog.getExistingDirectory(self, "Export clip", str(self.destination or Path.home()))
+        if not chosen:
+            return
+        copied = export_clip_files(Path(metadata_path), Path(chosen))
+        if not copied:
+            QMessageBox.warning(self, "ClipForge", "Nothing was exported. Re-render the clip first.")
+            return
+        self.review.status.setText(f"Exported {len(copied)} file{'s' if len(copied) != 1 else ''}.")
 
     def _done(self, _source: str) -> None:
         self._clock.stop()
         elapsed = time.monotonic() - self._started
-        self.job_view.overall = 1.0
-        self.job_view.bar.setValue(1000)
+        self.job_view.mark_done()
         self.job_view.stage.setText("Done")
         self.job_view.detail.setText("The clips are in the folder.")
-        self.job_view.set_elapsed(elapsed, None)
+        self.job_view.set_elapsed(elapsed)
         self.job_view.cancel_button.setEnabled(False)
         self.cancel_home.hide()
         self.cancel_home.setEnabled(True)
         self._refresh_start()
         if self.destination is not None:
-            self.review.load_folder(self.destination)
+            run = self._latest_run_dir()
+            self.review.load_folder(run or self.destination)
             if self.results.count() == 0:
                 for card in cards_from_folder(self.destination, self.config):
                     self.results.upsert(card)

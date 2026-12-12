@@ -66,8 +66,16 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert "free" in window.space_label.text()
     assert window.job_view.back_button.text() == "Back"
     assert window.job_view.cancel_button.text() == "Cancel"
+    assert "Get the video" in window.job_view.checklist.text()
+    assert "Analyze" in window.job_view.checklist.text()
+    assert "Pick moments" in window.job_view.checklist.text()
+    assert "Render" in window.job_view.checklist.text()
     assert window.review.back_button.text() == "Back to progress"
-    assert window.review.folder_button.text() == "Show the folder"
+    assert window.review.rerender.text() == "Re-render"
+    assert window.review.export_button.text() == "Export"
+    assert window.review.player.play.text() == "Play"
+    assert window.review.zoom.minimum() < 100
+    assert window.review.zoom.maximum() > 100
     assert window.stack.currentWidget() is window.home_page
 
 
@@ -107,7 +115,8 @@ def test_results_fill_from_pipeline_events(tmp_path, app_config) -> None:
             stage="render",
             message="Rendered tiktok",
             fraction=0.8,
-            payload={"file": str(tiktok.with_suffix(".mp4")), "thumb": str(tiktok.with_suffix(".jpg"))},
+            kind="clip_ready",
+            payload={"file": str(tiktok.with_suffix(".mp4")), "thumb": str(tiktok.with_suffix(".jpg")), "clip_id": 1},
         )
     )
     assert window.results.count() == 1

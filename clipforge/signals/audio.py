@@ -24,7 +24,7 @@ def read_wav(path: Path) -> tuple[np.ndarray, int]:
     return data, rate
 
 
-def analyze_audio(path: Path, config: AppConfig) -> dict[str, np.ndarray]:
+def analyze_audio(path: Path, config: AppConfig, progress=None) -> dict[str, np.ndarray]:
     """Return hop-aligned audio features at sample_rate_hz."""
     audio, rate = read_wav(path)
     hz = config.sample_rate_hz
@@ -39,11 +39,16 @@ def analyze_audio(path: Path, config: AppConfig) -> dict[str, np.ndarray]:
     flatness: list[float] = []
     prev_spec: np.ndarray | None = None
     window = np.hanning(win).astype(np.float32)
+    hops = max(1, (max(1, audio.size - win + 1) + hop - 1) // hop)
+    seen = 0
     for start in range(0, max(1, audio.size - win + 1), hop):
         chunk = audio[start : start + win]
         shout_chunk = shout[start : start + win]
         if chunk.size < win:
             break
+        seen += 1
+        if progress is not None and seen % 32 == 0:
+            progress(min(0.99, seen / hops))
         loudness.append(float(np.sqrt(np.mean(chunk * chunk) + config.signals.mad_epsilon)))
         shout_rms.append(float(np.sqrt(np.mean(shout_chunk * shout_chunk) + config.signals.mad_epsilon)))
         spec = np.abs(np.fft.rfft(chunk * window)) + config.signals.mad_epsilon
@@ -54,6 +59,8 @@ def analyze_audio(path: Path, config: AppConfig) -> dict[str, np.ndarray]:
         prev_spec = spec
         geo = float(np.exp(np.mean(np.log(spec))))
         flatness.append(geo / float(np.mean(spec)))
+    if progress is not None:
+        progress(1.0)
     loud = np.asarray(loudness, dtype=np.float64)
     shout_arr = np.asarray(shout_rms, dtype=np.float64)
     onset = np.asarray(onset_src, dtype=np.float64)

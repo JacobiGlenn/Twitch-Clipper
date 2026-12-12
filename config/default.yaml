@@ -168,13 +168,39 @@ captions:
   max_words_per_chunk: 5
   max_chars_per_line: 32
   y_fraction: 0.60
+  x_fraction: 0.50
+  scale: 1.0
   hold_gap_s: 0.5
 
 hook:
   words: 3
   fallback: "Watch This Moment"
   pop_in_s: 0.2
+  y_fraction: 0.16
+  x_fraction: 0.50
+  scale: 1.0
   stopwords: ["the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "is", "it", "that", "this", "i", "you", "we"]
+
+editor:
+  zoom_min: 0.55
+  zoom_max: 1.80
+  zoom_default: 1.0
+  pan_default: 0.50
+  caption_scale_min: 0.60
+  caption_scale_max: 1.80
+  preview_width: 270
+  preview_height: 480
+  timeline_height: 88
+  handle_hit_px: 12
+  min_trim_s: 1.0
+  word_cut_pad_s: 0.02
+  window_width: 1180
+  window_height: 820
+  window_min_width: 960
+  window_min_height: 680
+  scale_handle_px: 14
+  word_min_px: 8
+  playhead_width_px: 2
 
 sensitive:
   mask_token: "****"
@@ -235,6 +261,41 @@ encode:
 
 jobs:
   parallel_renders: 0
+
+progress:
+  stage_weights:
+    ingest: 0.22
+    signals: 0.28
+    select: 0.10
+    edit: 0.08
+    render: 0.28
+    output: 0.04
+  ui_steps:
+    - key: ingest
+      label: Get the video
+      stages: [ingest]
+    - key: analyze
+      label: Analyze
+      stages: [signals]
+    - key: pick
+      label: Pick moments
+      stages: [select]
+    - key: render
+      label: Render
+      stages: [edit, render, output]
+  eta:
+    ema_alpha: 0.22
+    min_elapsed_s: 6
+    min_progress: 0.04
+    min_samples: 3
+    stall_rise: 1.0
+    range_slack: 0.35
+    watch_interval_s: 0.4
+  ingest_parts:
+    meta: 0.12
+    download: 0.72
+    probe: 0.08
+    chat: 0.08
 
 llm:
   provider: "off"
@@ -334,6 +395,7 @@ scout:
   hud_sample_s: 1.5
   measure_loudness: false
   concat_copy: true
+  windows: 4
 
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]

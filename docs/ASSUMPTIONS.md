@@ -15,6 +15,7 @@ Defaults chosen so the build could proceed. Change them in `config/` rather than
 - User settings live in `~/.clipforge/settings.json`. `CLIPFORGE_HOME` overrides that directory so tests do not write into the real home folder. Per-destination jobs live in `<destination>/.clipforge/jobs.sqlite`. Streamer profiles are read from `./profiles/<login>.json` and the user profiles directory.
 - Time series are stored as one JSON `SignalBundle` under `_work/`, not Parquet.
 - Caption events stay on screen across gaps shorter than `captions.hold_gap_s`, so a frame in the middle of a phrase still shows the line.
+- The review screen is a clip editor. Caption and hook placement (`y_fraction`, `scale`, `x_fraction`), zoom, pan, layout, trim, and word cuts are stored on the clip JSON under `edit` and applied when that clip is re-rendered. Editor ranges live in `config/default.yaml` under `editor`. Zoom below `1` uses the blur-fill background.
 - Loudness is measured on the cut audio before any loudnorm filter, then applied when the picture is encoded. The outro is silence, so the finished file is a fraction of a LU quieter than the body.
 - Audio analysis uses numpy and scipy. librosa is not required. Silero VAD and YAMNet are not bundled. Speech-vs-silence uses an energy threshold from config. Music uses spectral flatness plus low amplitude modulation. This cannot guarantee copyrighted music is caught.
 - `faster-whisper` is an optional extra (`pip install -e ".[whisper]"`). Without it, pass `--transcript` or the run fails with a clear message instead of inventing captions.
@@ -32,6 +33,7 @@ Defaults chosen so the build could proceed. Change them in `config/` rather than
 - Multiple local files in one job run one after another, each in its own output folder.
 - `audio_track` is 1-based. Track 1 is the first audio stream.
 - Render parallelism is `min(4, cpu_count // 2)` when `jobs.parallel_renders` is 0, and at least 1.
+- Overall progress is a YAML-weighted blend of stage fractions (`progress.stage_weights`). The ETA is an EMA of throughput, hidden until `progress.eta` has enough signal, and shown as a range such as "a few minutes". Download progress watches bytes on disk from the pipeline so the ingest module can keep its own rewrite.
 - Tests force `encode.video_encoder: libx264` and `encode.preset: ultrafast`. The default config leaves encoder detection on `auto`.
 
 ## VERIFY (checked while building, 2026-12-11)

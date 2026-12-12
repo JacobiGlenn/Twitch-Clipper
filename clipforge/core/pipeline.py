@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -15,11 +16,13 @@ from clipforge.core.config import AppConfig, config_hash
 from clipforge.core.errors import ClipForgeError, TranscriptRequired, ValidationFailed
 from clipforge.core.events import EventBus, ProgressEvent
 from clipforge.core.ffmpeg import run_ffmpeg
+from clipforge.core.progress import ProgressTracker
 from clipforge.core.jobs import JobStore
 from clipforge.core.logging import configure_logging, log_event, logger
 from clipforge.core.models import (
     Candidate,
     ChatLog,
+    ClipEdit,
     ClipMetadata,
     EDL,
     JobRequest,
@@ -32,13 +35,13 @@ from clipforge.core.models import (
     WordToken,
 )
 from clipforge.core.util import file_signature, sha1_text
-from clipforge.edit.captions import chunk_words, write_ass, write_srt
+from clipforge.edit.captions import chunk_words, default_caption_placement, default_hook_placement, write_ass, write_srt
 from clipforge.edit.deadair import silence_spans, trim_cuts
-from clipforge.edit.edl import guard_window, make_edl, shift_edl
+from clipforge.edit.edl import apply_output_trim, apply_word_cuts, guard_window, make_edl, shift_edl
 from clipforge.edit.facecam import detect_facecam, load_profile
 from clipforge.edit.outro import render_card
 from clipforge.edit.reframe import choose_layout
-from clipforge.edit.remap import remap_words, source_to_output
+from clipforge.edit.remap import output_to_source, remap_words, source_to_output
 from clipforge.edit.sensitive import bleep_ranges, cut_ranges, find_flags, mask_words, resolve_action, term_list
 from clipforge.ingest.chat import download_chat_gql, load_chat
 from clipforge.ingest.downloader import TwitchDownloaderCLI, YtDlpDownloader
@@ -51,6 +54,7 @@ from clipforge.output.metadata import build_metadata, write_clip_files, write_in
 from clipforge.output.report import write_reports
 from clipforge.render.encode import concat_body_outro, render_body, render_outro_video
 from clipforge.render.hw import choose_encoder
+from clipforge.render.loudness import correct_loudness
 from clipforge.render.validate import validate_output
 from clipforge.select.candidates import length_bounds, select_candidates
 from clipforge.select.llm import judge_json, make_client
@@ -75,11 +79,17 @@ class Pipeline:
         self.bus = EventBus(on_event)
         self.downloader = downloader or YtDlpDownloader()
         self._cancel = False
+        self._progress = ProgressTracker(config.progress)
+        self._job_id = ""
+        self._render_done = 0
+        self._render_total = 1
         self._vod_shift = 0.0
         self._preset_hud = 0.0
         self._hud_already = False
         self._render_retried = False
         self._watch_names: list[str] = []
+        self._spans: list[tuple[float, float, float]] = []
+        self._transcript_cache: Path | None = None
 
     def cancel(self) -> None:
         """Ask the current run to stop between stages."""
@@ -115,9 +125,12 @@ class Pipeline:
             sources = [request.url, *sources]
         if not sources:
             raise ClipForgeError("Add a Twitch URL or at least one video file.")
+        self._job_id = record_id
+        self._progress.reset()
         try:
-            for source in sources:
+            for index, source in enumerate(sources):
                 self._check()
+                self._progress.set_sources(index, len(sources))
                 summaries.append(self._run_source(request, source, record_id, store))
             summary = summaries[-1]
             store.update(record_id, status="done", stage="done", result=summary.model_dump())
@@ -151,9 +164,11 @@ class Pipeline:
         self._hud_already = False
         self._render_retried = False
         self._watch_names = []
+        self._spans = []
+        self._transcript_cache = None
 
         t0 = time.monotonic()
-        self._emit(job_id, "ingest", "Reading the source", 0.1)
+        self._emit(job_id, "ingest", "Reading the source", 0.0)
         meta, media_path, probe, chat, downloaded, saved = self._ingest(request, source, cfg, warnings)
         stage_times["ingest"] = time.monotonic() - t0
         login = options.streamer_login or meta.login
@@ -175,14 +190,14 @@ class Pipeline:
             job_id,
             "signals",
             "Finding fights in the sound" if probe.video is None else "Measuring audio, chat, and picture",
-            0.2,
+            0.0,
         )
         features, transcript, bundle, duration = self._signals(media_path, probe, chat, options, cfg, cache, warnings)
         stage_times["signals"] = time.monotonic() - t0
         self._emit(job_id, "signals", "Signals ready", 1.0, chat_lag=bundle.chat_lag_s)
 
         t0 = time.monotonic()
-        self._emit(job_id, "select", "Choosing moments", 0.3)
+        self._emit(job_id, "select", "Choosing moments", 0.0)
         platforms = options.platforms or list(cfg.platforms)
         min_len, max_len = length_bounds(cfg, platforms, options.min_length_s, options.max_length_s)
         kept, review = self._select(features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache)
@@ -202,14 +217,16 @@ class Pipeline:
         thumbs: dict[tuple[int, str], str] = {}
         t0 = time.monotonic()
         tasks = []
-        for candidate in kept:
+        kept_n = max(1, len(kept))
+        for index, candidate in enumerate(kept):
+            self._emit(job_id, "edit", f"Cutting clip {index + 1} of {len(kept)}", index / kept_n)
             prepared = self._prepare_candidate(candidate, transcript, features, cfg, layout, media_path, work, min_len)
             if prepared is None:
                 review.append(candidate.model_copy(update={"review_only": True, "reject_reason": "sensitive_drop"}))
                 continue
             tasks.append(prepared)
         if probe.video is None and request.url and tasks:
-            self._emit(job_id, "ingest", f"Downloading {len(tasks)} fights", 0.6)
+            self._emit(job_id, "edit", f"Downloading {len(tasks)} fights", 0.5)
             probe = self._attach_fight_video(request, tasks, work, cfg)
             facecam = profile.facecam or detect_facecam(Path(tasks[0]["media"]), cfg)
             layout = choose_layout(probe, facecam, cfg, options.layout or profile.layout)
@@ -218,6 +235,9 @@ class Pipeline:
         tasks = self._keep_visible_fights(tasks, options, cfg, job_id)
         self._emit(job_id, "edit", f"Editing {len(tasks)} clips", 1.0)
         workers = cfg.jobs.parallel_renders or max(1, min(4, (os.cpu_count() or 2) // 2))
+        self._render_done = 0
+        self._render_total = max(1, len(tasks) * max(1, len(platforms)))
+        self._emit(job_id, "render", "Rendering the vertical clips", 0.0)
 
         def _collect(future_result: tuple[list[ClipMetadata], dict[tuple[int, str], str]]) -> None:
             clips, shot = future_result
@@ -238,6 +258,7 @@ class Pipeline:
                     self._check()
                     _collect(future.result())
         stage_times["render"] = time.monotonic() - t0
+        self._emit(job_id, "render", "Renders finished", 1.0)
         self._write_review(review, run_dir)
         if self._vod_shift and meta.duration_s:
             duration = meta.duration_s
@@ -270,20 +291,33 @@ class Pipeline:
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         url = request.url or ""
         pad = cfg.tools.section_render_pad_s
+        total = max(1, len(tasks))
         for index, task in enumerate(tasks, start=1):
             self._check()
             edl: EDL = task["edl"]
             start = max(0.0, edl.source_start - pad)
             end = edl.source_end + pad
-            self._emit("ingest", "ingest", f"Downloading fight {index} of {len(tasks)}", index / max(1, len(tasks)))
+            expected = estimate_bytes(max(0.1, end - start), cfg.tools.bitrate_fallback_bps, cfg, clips=0)
             dest = work / f"take_{task['candidate'].clip_id}.mp4"
-            result = self.downloader.download(
+
+            def _fight_progress(done: float, index=index, total=total) -> None:
+                self._emit(
+                    self._job_id,
+                    "edit",
+                    f"Downloading fight {index} of {total}",
+                    0.5 + 0.5 * ((index - 1) + done) / total,
+                )
+
+            self._emit(self._job_id, "edit", f"Downloading fight {index} of {total}", 0.5 + 0.5 * (index - 1) / total)
+            result = self._download_watched(
                 url,
                 dest,
                 fmt=cfg.tools.ytdlp_format_skim_video,
                 sections=[(start, end)],
                 cookies=cookies,
                 config=cfg,
+                expected_bytes=expected,
+                on_bytes=_fight_progress,
             )
             task["media"] = Path(result.path)
             task["time_offset"] = start
@@ -334,7 +368,7 @@ class Pipeline:
 
     def _ingest_fast(self, request: JobRequest, source: str, parsed, cfg: AppConfig, warnings: list[str]):
         """One fight: short listening windows, then a single picture. The rest of the VOD is not downloaded."""
-        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names
+        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names, vod_cache_dir
         from clipforge.signals.hud import watch_names
 
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
@@ -349,11 +383,19 @@ class Pipeline:
         cfg.encode.measure_loudness = cfg.scout.measure_loudness
         cfg.encode.concat_copy = cfg.scout.concat_copy
         cfg.selection.transcript_pad_s = max(cfg.selection.transcript_pad_s, cfg.scout.clip_s)
-        cfg.selection.max_transcript_spans = 1
+        wanted = 1 if request.options.test_one else (request.options.max_clips or cfg.scout.windows)
+        cfg.selection.max_transcript_spans = max(1, min(wanted, cfg.scout.windows))
+        cfg.selection.max_clips = 1 if request.options.test_one else wanted
+
+        seen = {"n": 0}
+        parts = cfg.progress.ingest_parts
 
         def progress(message: str) -> None:
-            self._emit("ingest", "ingest", message, 0.45)
+            seen["n"] += 1
+            done = min(0.95, seen["n"] / 8)
+            self._emit(self._job_id, "ingest", message, parts.meta + parts.download * done)
 
+        cache_dir = vod_cache_dir(Path(request.destination), parsed.vod_id or "vod")
         take = fetch_fast_take(
             self.downloader,
             source,
@@ -363,14 +405,18 @@ class Pipeline:
             hud,
             watch_names(request.options.streamer_login, watch),
             progress,
+            count=wanted,
+            cache_dir=cache_dir,
         )
         self._vod_shift = take.offset_s
+        self._spans = list(take.spans)
+        self._transcript_cache = cache_dir / f"transcript_{int(take.offset_s)}_{wanted}.json"
         self._preset_hud = take.hud_score
         self._hud_already = True
         media = Path(take.path)
         probe = probe_media(media, cfg)
         warnings.extend(probe.warnings)
-        warnings.append("Chat is skipped for the one-clip test.")
+        warnings.append("Chat replay was too thin to rank fights, so moments came from the soundtrack.")
         meta = metadata_from_info(parsed, take.info)
         self._watch_names = streamer_names(take.info, request.options.streamer_login, watch)
         if request.options.streamer_login:
@@ -387,6 +433,8 @@ class Pipeline:
             warnings.extend(probe.warnings)
             needed = estimate_bytes(probe.duration_s, probe.bit_rate, cfg)
             ensure_free_space(Path(request.destination), needed, cfg, full_download=False)
+            parts = cfg.progress.ingest_parts
+            self._emit(self._job_id, "ingest", "Reading the local file", parts.meta + parts.download)
             chat = self._chat(None, request, cfg, warnings)
             meta = VodMetadata(
                 url=None,
@@ -394,9 +442,10 @@ class Pipeline:
                 login=request.options.streamer_login or "",
                 source="file",
             )
+            self._emit(self._job_id, "ingest", "Source file is ready", 1.0)
             return meta, path, probe, chat, 0, 0
         parsed = parse_twitch_url(source)
-        if request.options.test_one and request.options.mode != "full_download":
+        if request.options.mode != "full_download":
             return self._ingest_fast(request, source, parsed, cfg, warnings)
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         meta = fetch_helix(parsed, cfg)
@@ -419,15 +468,28 @@ class Pipeline:
         work.mkdir(parents=True, exist_ok=True)
         dest = work / ("source.mp4" if full else "analysis.m4a")
         fmt = cfg.tools.ytdlp_format_full if full else cfg.tools.ytdlp_format_skim_audio
-        self._emit(
-            "ingest",
-            "ingest",
-            "Downloading the whole video" if full else "Downloading the sound first. Picture comes back only for the fights.",
-            0.3,
+        parts = cfg.progress.ingest_parts
+        self._emit(self._job_id, "ingest", "Metadata is ready", parts.meta)
+        download_message = (
+            "Downloading the whole video" if full else "Downloading the sound first. Picture comes back only for the fights."
         )
+        expected = estimate_bytes(meta.duration_s or 0, cfg.tools.bitrate_fallback_bps, cfg, clips=0)
+
+        def _download_progress(done: float) -> None:
+            self._emit(self._job_id, "ingest", download_message, parts.meta + parts.download * done)
+
+        self._emit(self._job_id, "ingest", download_message, parts.meta)
         try:
-            result = self.downloader.download(
-                source, dest, fmt=fmt, sections=None, cookies=cookies, config=cfg, merge=full
+            result = self._download_watched(
+                source,
+                dest,
+                fmt=fmt,
+                sections=None,
+                cookies=cookies,
+                config=cfg,
+                merge=full,
+                expected_bytes=expected,
+                on_bytes=_download_progress,
             )
         except Exception as exc:
             if isinstance(exc, ClipForgeError) and exc.user_message == "Cancelled.":
@@ -438,8 +500,10 @@ class Pipeline:
             else:
                 raise
         media = Path(result.path)
+        self._emit(self._job_id, "ingest", "Checking the download", parts.meta + parts.download)
         probe = probe_media(media, cfg, allow_audio_only=not full)
         warnings.extend(probe.warnings)
+        self._emit(self._job_id, "ingest", "Reading chat", parts.meta + parts.download + parts.probe)
         chat = self._chat(parsed.vod_id, request, cfg, warnings)
         saved = 0
         if not full and meta.duration_s:
@@ -474,16 +538,28 @@ class Pipeline:
             bundle = SignalBundle.model_validate_json(signals_path.read_text(encoding="utf-8"))
             transcript = Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
             features = {name: np.asarray(series.values, dtype=np.float64) for name, series in bundle.series.items()}
+            self._emit(self._job_id, "signals", "Signals ready", 1.0)
             return features, transcript, bundle, bundle.duration_s
         wav = cache.path("audio.wav")
+        self._emit(self._job_id, "signals", "Extracting audio", 0.05)
         extract_wav(media, wav, probe, cfg, options.audio_track)
-        raw = analyze_audio(wav, cfg)
+        self._emit(self._job_id, "signals", "Measuring the sound", 0.12)
+        raw = analyze_audio(wav, cfg, progress=lambda done: self._emit(self._job_id, "signals", "Measuring the sound", 0.12 + 0.28 * done))
         duration = float(raw.pop("duration_s")[0])
         if probe.video is None:
             count = samples_for(duration, cfg.sample_rate_hz)
             raw.update({name: np.zeros(count) for name in ("visual_motion", "visual_static", "visual_cut")})
+            self._emit(self._job_id, "signals", "Picture is skipped for this source", 0.55)
         else:
-            raw.update(visual_series(media, duration, cfg))
+            self._emit(self._job_id, "signals", "Measuring the picture", 0.40)
+            raw.update(
+                visual_series(
+                    media,
+                    duration,
+                    cfg,
+                    progress=lambda done: self._emit(self._job_id, "signals", "Measuring the picture", 0.40 + 0.20 * done),
+                )
+            )
         if chat.messages:
             chat_raw = chat_series(chat, duration, cfg)
             lag = estimate_lag(raw["audio_loudness"], chat_raw["chat_rate"], cfg)
@@ -491,8 +567,10 @@ class Pipeline:
                 raw[name] = shift_earlier(values, lag, cfg.sample_rate_hz)
         else:
             lag = None
+        self._emit(self._job_id, "signals", "Reading speech", 0.62)
         transcript = self._transcript(options, wav, raw, duration, cfg, warnings)
         raw.update(transcript_series(transcript, duration, cfg))
+        self._emit(self._job_id, "signals", "Combining the signals", 0.94)
         score = fuse({key: value for key, value in raw.items() if key in {
             "audio_loudness", "audio_onset", "audio_shout", "audio_burst", "chat_rate", "chat_burst", "chat_emote",
             "chat_caps", "transcript_excitement", "transcript_rate", "visual_motion", "visual_cut",
@@ -510,8 +588,10 @@ class Pipeline:
         return features, transcript, bundle, duration
 
     def _transcript(self, options, wav: Path, raw: dict, duration: float, cfg: AppConfig, warnings: list[str]) -> Transcript:
-        if options.transcript_path:
-            transcript = Transcript.model_validate_json(Path(options.transcript_path).read_text(encoding="utf-8"))
+        cached = self._transcript_cache
+        source_transcript = Path(options.transcript_path) if options.transcript_path else cached
+        if source_transcript is not None and source_transcript.is_file():
+            transcript = Transcript.model_validate_json(source_transcript.read_text(encoding="utf-8"))
             words = [word.model_copy(update={"index": index}) for index, word in enumerate(transcript.words)]
             return transcript.model_copy(update={"words": words})
         if cfg.selection.favor_fights:
@@ -530,7 +610,16 @@ class Pipeline:
         if spans is None:
             warnings.append("No energy peaks were found before transcription.")
         try:
-            return transcribe(wav, cfg, spans if options.mode == "smart_skim" else None)
+            transcript = transcribe(
+                wav,
+                cfg,
+                spans if options.mode == "smart_skim" else None,
+                progress=lambda done: self._emit(self._job_id, "signals", "Reading speech", 0.62 + 0.30 * done),
+            )
+            if cached is not None:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.write_text(transcript.model_dump_json(), encoding="utf-8")
+            return transcript
         except TranscriptRequired:
             raise
         except Exception as exc:
@@ -564,11 +653,8 @@ class Pipeline:
             return [Candidate.model_validate(item) for item in payload["kept"]], [Candidate.model_validate(item) for item in payload["review"]]
         peaks = pick_peaks(features["fused"], cfg)
         if options.focus_windows:
-            peaks = [
-                peak
-                for peak in peaks
-                if any(float(start) <= peak <= float(end) for start, end in options.focus_windows)
-            ]
+            peaks = [peak for peak in peaks if self._in_focus(peak, options.focus_windows)]
+        self._emit(self._job_id, "select", "Scoring peaks", 0.2)
         kept, review = select_candidates(
             peaks,
             features,
@@ -585,7 +671,10 @@ class Pipeline:
         )
         client = make_client(options.llm_provider, cfg)
         judged: list[Candidate] = []
-        for candidate in kept:
+        total = max(1, len(kept))
+        self._emit(self._job_id, "select", "Choosing moments", 0.45)
+        for index, candidate in enumerate(kept):
+            self._emit(self._job_id, "select", f"Checking moment {index + 1} of {len(kept)}", 0.45 + 0.50 * index / total)
             if client is None:
                 judged.append(candidate)
                 continue
@@ -629,7 +718,7 @@ class Pipeline:
         for flag in flags:
             if flag.action_taken == "cut":
                 cuts.extend(cut_ranges([flag], cfg))
-        edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts)
+        edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts, min_len)
         remapped = remap_words(words, edl)
         output_flags = []
         for flag in flags:
@@ -673,15 +762,13 @@ class Pipeline:
             folder = run_dir / platform
             from clipforge.output.metadata import build_metadata, write_clip_files
 
-            shown = candidate
-            if self._vod_shift:
-                shown = candidate.model_copy(
-                    update={
-                        "start": candidate.start + self._vod_shift,
-                        "end": candidate.end + self._vod_shift,
-                        "punchline_ts": candidate.punchline_ts + self._vod_shift,
-                    }
-                )
+            shown = candidate.model_copy(
+                update={
+                    "start": self._vod_time(candidate.start),
+                    "end": self._vod_time(candidate.end),
+                    "punchline_ts": self._vod_time(candidate.punchline_ts),
+                }
+            )
             metadata = build_metadata(
                 shown,
                 platform,
@@ -701,6 +788,26 @@ class Pipeline:
             work = run_dir / "_work"
             work.mkdir(parents=True, exist_ok=True)
             body = work / f"{paths['mp4'].stem}_body.mp4"
+            reused = self._reuse_clip(request, meta, shown, platform, edl, paths)
+            if reused:
+                thumb = paths["mp4"].with_suffix(".jpg")
+                thumbs[(candidate.clip_id, platform)] = thumb.name
+                metadata.files = {key: str(path) for key, path in paths.items()}
+                metadata.files["source"] = str(task["media"])
+                paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                rendered.append(metadata)
+                self._emit(
+                    meta.vod_id or meta.login,
+                    "render",
+                    f"Rendered {paths['mp4'].name}",
+                    0.8,
+                    kind="clip_ready",
+                    file=str(paths["mp4"]),
+                    thumb=str(thumb),
+                    clip_id=candidate.clip_id,
+                    start_s=shown.start,
+                )
+                continue
             render_body(
                 task["media"],
                 body,
@@ -727,6 +834,7 @@ class Pipeline:
                 concat_body_outro(body, outro, paths["mp4"], cfg, encoder)
             else:
                 body.replace(paths["mp4"])
+            correct_loudness(paths["mp4"], cfg)
             problems = validate_output(paths["mp4"], cfg, preset, body_s=edl.duration_s, outro_s=outro_s)
             if problems:
                 text = "; ".join(problems)
@@ -748,14 +856,19 @@ class Pipeline:
             metadata.files["edl"] = str(work / f"edl_{candidate.clip_id}.json")
             metadata.files["layout"] = str(work / f"layout_{candidate.clip_id}.json")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            self._store_clip(request, meta, shown, platform, edl, paths)
             rendered.append(metadata)
+            self._render_done += 1
             self._emit(
-                meta.vod_id or meta.login,
+                self._job_id,
                 "render",
                 f"Rendered {paths['mp4'].name}",
-                0.8,
+                min(1.0, self._render_done / max(1, self._render_total)),
+                kind="clip_ready",
                 file=str(paths["mp4"]),
                 thumb=str(thumb),
+                clip_id=candidate.clip_id,
+                start_s=shown.start,
             )
         return rendered, thumbs
 
@@ -771,37 +884,257 @@ class Pipeline:
         duration = options.outro_duration_s if options.outro_duration_s is not None else self.config.outro.duration_s
         return float(min(self.config.outro.max_s, max(self.config.outro.min_s, duration)))
 
+    def _clip_cache_key(self, request: JobRequest, shown: Candidate, platform: str, edl: EDL) -> str:
+        return sha1_text(f"{shown.start:.2f}", platform, request.options.model_dump_json(), f"{edl.duration_s:.2f}")[:16]
+
+    def _reuse_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> bool:
+        """Copy a clip this VOD already rendered. A changed option misses the cache."""
+        import shutil
+
+        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        key = self._clip_cache_key(request, shown, platform, edl)
+        source = folder / f"{key}.mp4"
+        thumb = folder / f"{key}.jpg"
+        if not source.is_file() or source.stat().st_size < 1000 or not thumb.is_file():
+            return False
+        shutil.copyfile(source, paths["mp4"])
+        shutil.copyfile(thumb, paths["mp4"].with_suffix(".jpg"))
+        return True
+
+    def _store_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> None:
+        import shutil
+
+        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = self._clip_cache_key(request, shown, platform, edl)
+        shutil.copyfile(paths["mp4"], folder / f"{key}.mp4")
+        thumb = paths["mp4"].with_suffix(".jpg")
+        if thumb.is_file():
+            shutil.copyfile(thumb, folder / f"{key}.jpg")
+
+    def _in_focus(self, peak: float, windows: list[list[float]]) -> bool:
+        """True when a local peak falls inside one of the user's VOD ranges."""
+        when = self._vod_time(peak)
+        return any(float(start) <= when <= float(end) for start, end in windows)
+
+    def _vod_time(self, local_s: float) -> float:
+        """Map a time on the downloaded section back onto the VOD clock."""
+        for vod_start, local_start, length in self._spans:
+            if local_start - 0.05 <= local_s <= local_start + length + 0.05:
+                return vod_start + (local_s - local_start)
+        return local_s + self._vod_shift
+
     def _emit(self, job_id: str, stage: str, message: str, fraction: float, **payload) -> None:
         self._check()
-        self.bus.emit(ProgressEvent(job_id=job_id, stage=stage, message=message, fraction=fraction, payload=payload))
+        kind = str(payload.pop("kind", "progress"))
+        snap = self._progress.note(stage, fraction)
+        payload = {
+            **payload,
+            "stage_fractions": snap.stage_fractions,
+            "ui_step": snap.ui_step,
+            "ui_status": snap.ui_status,
+        }
+        self.bus.emit(
+            ProgressEvent(
+                job_id=job_id or self._job_id,
+                stage=stage,
+                message=message,
+                fraction=max(0.0, min(1.0, fraction)),
+                overall=snap.overall,
+                eta_seconds=snap.eta_seconds,
+                eta_label=snap.eta_label,
+                payload=payload,
+                kind=kind,
+            )
+        )
+
+    def _download_watched(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        fmt: str,
+        sections: list[tuple[float, float]] | None,
+        cookies: Path | None,
+        config: AppConfig,
+        expected_bytes: int,
+        on_bytes,
+        merge: bool = True,
+    ):
+        """Watch bytes on disk while the downloader runs. The download module itself is unchanged."""
+        stop = threading.Event()
+        expected = max(1, int(expected_bytes))
+
+        def watch() -> None:
+            while not stop.wait(config.progress.eta.watch_interval_s):
+                written = _bytes_on_disk(dest)
+                on_bytes(min(0.99, written / expected))
+
+        watcher = threading.Thread(target=watch, name="clipforge-download-watch", daemon=True)
+        watcher.start()
+        try:
+            result = self.downloader.download(
+                url, dest, fmt=fmt, sections=sections, cookies=cookies, config=config, merge=merge
+            )
+            on_bytes(1.0)
+            return result
+        finally:
+            stop.set()
+            watcher.join(timeout=1.0)
 
     def _check(self) -> None:
         if self._cancel:
             raise ClipForgeError("Cancelled.")
 
 
+def _bytes_on_disk(dest: Path) -> int:
+    """Count the destination and any in-progress sidecar files."""
+    total = 0
+    if dest.is_file():
+        total += dest.stat().st_size
+    if dest.parent.is_dir():
+        for match in dest.parent.glob(dest.stem + ".*"):
+            if match == dest:
+                continue
+            if match.is_file():
+                total += match.stat().st_size
+    return total
+
+
 def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken]) -> Path:
     """Burn edited caption words again without transcribing."""
-    from clipforge.core.models import EDL, LayoutPlan
-
     metadata = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
     metadata.words = words
     metadata_path.write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    srt = metadata_path.with_suffix(".srt")
-    preset = config.platforms[metadata.platform]
-    style = config.caption_styles[preset.caption_style]
-    chunks = chunk_words(words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
-    write_srt(chunks, srt)
-    ass_path = srt.with_suffix(".ass")
-    write_ass(chunks, ass_path, style, preset, config, metadata.hook_title)
+    rendered = rerender_clip(config, metadata_path)
+    return rendered[0] if rendered else metadata_path.with_suffix(".srt")
+
+
+def sibling_clip_json(metadata_path: Path, clip_id: int) -> list[Path]:
+    """JSON files for the same clip id in other platform folders."""
+    run_dir = metadata_path.parent.parent
+    found: list[Path] = []
+    if not run_dir.is_dir():
+        return [metadata_path]
+    for folder in sorted(run_dir.iterdir()):
+        if not folder.is_dir() or folder.name.startswith("_"):
+            continue
+        for path in sorted(folder.glob("*.json")):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+            if payload.get("clip_id") == clip_id and payload.get("files", {}).get("mp4"):
+                found.append(path)
+    return found or [metadata_path]
+
+
+def _source_words(words: list[WordToken], edl: EDL) -> list[WordToken]:
+    """Map remapped output words back onto source time for a fresh cut."""
+    restored: list[WordToken] = []
+    for word in words:
+        start = output_to_source(word.start, edl)
+        end = output_to_source(word.end, edl)
+        if start is None or end is None:
+            continue
+        restored.append(word.model_copy(update={"start": start, "end": end}))
+    return restored
+
+
+def apply_clip_edit(config: AppConfig, metadata: ClipMetadata, edl: EDL, layout: LayoutPlan) -> tuple[ClipMetadata, EDL, LayoutPlan]:
+    """Apply stored editor overrides to EDL, layout, captions, and the hook."""
+    edit = metadata.edit or ClipEdit()
+    source_words = _source_words(metadata.words, edl)
+    if edit.trim_start_s is not None or edit.trim_end_s is not None:
+        start = 0.0 if edit.trim_start_s is None else edit.trim_start_s
+        end = edl.duration_s if edit.trim_end_s is None else edit.trim_end_s
+        if end - start >= config.editor.min_trim_s:
+            edl = apply_output_trim(edl, start, end)
+    pad = config.editor.word_cut_pad_s
+    spans: list[tuple[float, float]] = []
+    for index in edit.cut_word_indices:
+        if index < 0 or index >= len(source_words):
+            continue
+        word = source_words[index]
+        spans.append((max(0.0, word.start - pad), word.end + pad))
+    if spans:
+        edl = apply_word_cuts(edl, spans)
+    metadata.words = remap_words(source_words, edl)
+    if edit.hook_title:
+        metadata.hook_title = edit.hook_title
+    if edit.layout:
+        layout = layout.model_copy(update={"layout": edit.layout})
+        if edit.layout == "stack" and layout.facecam is None:
+            layout = layout.model_copy(update={"layout": "blur_fill"})
+    layout = layout.model_copy(update={"zoom": edit.zoom, "pan_fraction": edit.pan_fraction})
+    metadata.layout = layout.layout
+    metadata.clip_length_s = round(edl.duration_s, 3)
+    metadata.source_start_s = edl.source_start
+    metadata.source_end_s = edl.source_end
+    return metadata, edl, layout
+
+
+def rerender_clip(config: AppConfig, metadata_path: Path) -> list[Path]:
+    """Re-encode one clip (and its enabled platform copies) from saved source and EDL."""
+    seed = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
+    edit = seed.edit or ClipEdit()
+    wanted = set(edit.platforms) if edit.platforms else {seed.platform}
+    outputs: list[Path] = []
+    for path in sibling_clip_json(metadata_path, seed.clip_id):
+        metadata = ClipMetadata.model_validate_json(path.read_text(encoding="utf-8"))
+        if metadata.platform not in wanted:
+            continue
+        metadata.words = seed.words
+        metadata.edit = seed.edit
+        metadata.hook_title = seed.hook_title
+        outputs.append(_rerender_one(config, path, metadata))
+    return outputs
+
+
+def export_clip_files(metadata_path: Path, dest_dir: Path) -> list[Path]:
+    """Copy the selected platform mp4s into dest_dir."""
+    import shutil
+
+    seed = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
+    edit = seed.edit or ClipEdit()
+    wanted = set(edit.platforms) if edit.platforms else {seed.platform}
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[Path] = []
+    for path in sibling_clip_json(metadata_path, seed.clip_id):
+        metadata = ClipMetadata.model_validate_json(path.read_text(encoding="utf-8"))
+        if metadata.platform not in wanted:
+            continue
+        mp4 = Path(metadata.files.get("mp4") or path.with_suffix(".mp4"))
+        if not mp4.is_file():
+            continue
+        target = dest_dir / mp4.name
+        shutil.copy2(mp4, target)
+        copied.append(target)
+    return copied
+
+
+def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata) -> Path:
+    """Encode a single platform file for one clip."""
     source = metadata.files.get("source")
     edl_path = metadata.files.get("edl")
     layout_path = metadata.files.get("layout")
     mp4 = metadata.files.get("mp4")
     if not (source and edl_path and layout_path and mp4 and Path(source).is_file()):
-        return srt
+        raise ClipForgeError("This clip is missing the source, edit list, or layout needed to re-render.")
     edl = EDL.model_validate_json(Path(edl_path).read_text(encoding="utf-8"))
     layout = LayoutPlan.model_validate_json(Path(layout_path).read_text(encoding="utf-8"))
+    metadata, edl, layout = apply_clip_edit(config, metadata, edl, layout)
+    Path(edl_path).write_text(edl.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    Path(layout_path).write_text(layout.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    srt = metadata_path.with_suffix(".srt")
+    preset = config.platforms[metadata.platform]
+    style = config.caption_styles[preset.caption_style]
+    chunks = chunk_words(metadata.words, preset.max_words_per_chunk, preset.max_lines, config.captions.max_chars_per_line)
+    write_srt(chunks, srt)
+    ass_path = srt.with_suffix(".ass")
+    caption = metadata.edit.caption if metadata.edit and metadata.edit.caption else default_caption_placement(config)
+    hook_place = metadata.edit.hook if metadata.edit and metadata.edit.hook else default_hook_placement(config)
+    write_ass(chunks, ass_path, style, preset, config, metadata.hook_title, caption=caption, hook_place=hook_place)
     cfg = config.model_copy(deep=True)
     if metadata.outro_length_s > 0:
         cfg.outro.duration_s = metadata.outro_length_s
@@ -822,7 +1155,17 @@ def rerender_words(config: AppConfig, metadata_path: Path, words: list[WordToken
         concat_body_outro(body, outro, dest, cfg, encoder)
     else:
         body.replace(dest)
-    problems = validate_output(dest, cfg, preset, body_s=edl.duration_s, outro_s=metadata.outro_length_s)
+    problems = validate_output(
+        dest,
+        cfg,
+        preset,
+        body_s=edl.duration_s,
+        outro_s=metadata.outro_length_s,
+        caption_y_fraction=caption.y_fraction,
+    )
     if problems:
         raise ValidationFailed("; ".join(problems))
+    if metadata.edit:
+        metadata.edit = metadata.edit.model_copy(update={"trim_start_s": None, "trim_end_s": None, "cut_word_indices": []})
+    metadata_path.write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
     return dest

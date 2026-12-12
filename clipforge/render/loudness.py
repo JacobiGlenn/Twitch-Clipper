@@ -68,6 +68,48 @@ def loudnorm_filter(config: AppConfig, measured: dict[str, str] | None = None) -
     )
 
 
+def correct_loudness(path: Path, config: AppConfig) -> None:
+    """Nudge a finished file toward the target when peaks kept loudnorm short.
+
+    Gunfire has a high crest factor, so a true-peak limit can leave the clip
+    several LU quiet. A short gain-and-limit remux keeps the picture and brings
+    the integrated level back inside the validator.
+    """
+    target = config.encode.loudness_lufs
+    tolerance = config.encode.loudness_tolerance_lu
+    for _attempt in range(4):
+        current = integrated_lufs(path, config)
+        if current is None or abs(current - target) <= tolerance:
+            return
+        gain = target - current
+        if gain > 0:
+            gain *= 1.7
+        tmp = path.with_name(path.stem + ".loud.mp4")
+        run_ffmpeg(
+            config,
+            [
+                "-i",
+                str(path),
+                "-c:v",
+                "copy",
+                "-af",
+                f"volume={gain:.2f}dB,alimiter=limit=0.84:level=disabled",
+                "-c:a",
+                "aac",
+                "-b:a",
+                config.encode.audio_bitrate,
+                "-ar",
+                str(config.encode.audio_rate),
+                "-ac",
+                str(config.encode.audio_channels),
+                "-movflags",
+                "+faststart",
+                str(tmp),
+            ],
+        )
+        tmp.replace(path)
+
+
 def integrated_lufs(path: Path, config: AppConfig) -> float | None:
     """Read input_i from a print-only pass. None if ffmpeg could not measure."""
     try:

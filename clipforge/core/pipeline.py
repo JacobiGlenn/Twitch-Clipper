@@ -51,6 +51,7 @@ from clipforge.output.metadata import build_metadata, write_clip_files, write_in
 from clipforge.output.report import write_reports
 from clipforge.render.encode import concat_body_outro, render_body, render_outro_video
 from clipforge.render.hw import choose_encoder
+from clipforge.render.loudness import correct_loudness
 from clipforge.render.validate import validate_output
 from clipforge.select.candidates import length_bounds, select_candidates
 from clipforge.select.llm import judge_json, make_client
@@ -80,6 +81,8 @@ class Pipeline:
         self._hud_already = False
         self._render_retried = False
         self._watch_names: list[str] = []
+        self._spans: list[tuple[float, float, float]] = []
+        self._transcript_cache: Path | None = None
 
     def cancel(self) -> None:
         """Ask the current run to stop between stages."""
@@ -151,6 +154,8 @@ class Pipeline:
         self._hud_already = False
         self._render_retried = False
         self._watch_names = []
+        self._spans = []
+        self._transcript_cache = None
 
         t0 = time.monotonic()
         self._emit(job_id, "ingest", "Reading the source", 0.1)
@@ -334,7 +339,7 @@ class Pipeline:
 
     def _ingest_fast(self, request: JobRequest, source: str, parsed, cfg: AppConfig, warnings: list[str]):
         """One fight: short listening windows, then a single picture. The rest of the VOD is not downloaded."""
-        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names
+        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names, vod_cache_dir
         from clipforge.signals.hud import watch_names
 
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
@@ -349,11 +354,14 @@ class Pipeline:
         cfg.encode.measure_loudness = cfg.scout.measure_loudness
         cfg.encode.concat_copy = cfg.scout.concat_copy
         cfg.selection.transcript_pad_s = max(cfg.selection.transcript_pad_s, cfg.scout.clip_s)
-        cfg.selection.max_transcript_spans = 1
+        wanted = 1 if request.options.test_one else (request.options.max_clips or cfg.scout.windows)
+        cfg.selection.max_transcript_spans = max(1, min(wanted, cfg.scout.windows))
+        cfg.selection.max_clips = 1 if request.options.test_one else wanted
 
         def progress(message: str) -> None:
             self._emit("ingest", "ingest", message, 0.45)
 
+        cache_dir = vod_cache_dir(Path(request.destination), parsed.vod_id or "vod")
         take = fetch_fast_take(
             self.downloader,
             source,
@@ -363,14 +371,18 @@ class Pipeline:
             hud,
             watch_names(request.options.streamer_login, watch),
             progress,
+            count=wanted,
+            cache_dir=cache_dir,
         )
         self._vod_shift = take.offset_s
+        self._spans = list(take.spans)
+        self._transcript_cache = cache_dir / f"transcript_{int(take.offset_s)}_{wanted}.json"
         self._preset_hud = take.hud_score
         self._hud_already = True
         media = Path(take.path)
         probe = probe_media(media, cfg)
         warnings.extend(probe.warnings)
-        warnings.append("Chat is skipped for the one-clip test.")
+        warnings.append("Chat replay was too thin to rank fights, so moments came from the soundtrack.")
         meta = metadata_from_info(parsed, take.info)
         self._watch_names = streamer_names(take.info, request.options.streamer_login, watch)
         if request.options.streamer_login:
@@ -396,7 +408,7 @@ class Pipeline:
             )
             return meta, path, probe, chat, 0, 0
         parsed = parse_twitch_url(source)
-        if request.options.test_one and request.options.mode != "full_download":
+        if request.options.mode != "full_download":
             return self._ingest_fast(request, source, parsed, cfg, warnings)
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         meta = fetch_helix(parsed, cfg)
@@ -510,8 +522,10 @@ class Pipeline:
         return features, transcript, bundle, duration
 
     def _transcript(self, options, wav: Path, raw: dict, duration: float, cfg: AppConfig, warnings: list[str]) -> Transcript:
-        if options.transcript_path:
-            transcript = Transcript.model_validate_json(Path(options.transcript_path).read_text(encoding="utf-8"))
+        cached = self._transcript_cache
+        source_transcript = Path(options.transcript_path) if options.transcript_path else cached
+        if source_transcript is not None and source_transcript.is_file():
+            transcript = Transcript.model_validate_json(source_transcript.read_text(encoding="utf-8"))
             words = [word.model_copy(update={"index": index}) for index, word in enumerate(transcript.words)]
             return transcript.model_copy(update={"words": words})
         if cfg.selection.favor_fights:
@@ -530,7 +544,11 @@ class Pipeline:
         if spans is None:
             warnings.append("No energy peaks were found before transcription.")
         try:
-            return transcribe(wav, cfg, spans if options.mode == "smart_skim" else None)
+            transcript = transcribe(wav, cfg, spans if options.mode == "smart_skim" else None)
+            if cached is not None:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.write_text(transcript.model_dump_json(), encoding="utf-8")
+            return transcript
         except TranscriptRequired:
             raise
         except Exception as exc:
@@ -564,11 +582,7 @@ class Pipeline:
             return [Candidate.model_validate(item) for item in payload["kept"]], [Candidate.model_validate(item) for item in payload["review"]]
         peaks = pick_peaks(features["fused"], cfg)
         if options.focus_windows:
-            peaks = [
-                peak
-                for peak in peaks
-                if any(float(start) <= peak <= float(end) for start, end in options.focus_windows)
-            ]
+            peaks = [peak for peak in peaks if self._in_focus(peak, options.focus_windows)]
         kept, review = select_candidates(
             peaks,
             features,
@@ -629,7 +643,7 @@ class Pipeline:
         for flag in flags:
             if flag.action_taken == "cut":
                 cuts.extend(cut_ranges([flag], cfg))
-        edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts)
+        edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts, min_len)
         remapped = remap_words(words, edl)
         output_flags = []
         for flag in flags:
@@ -673,15 +687,13 @@ class Pipeline:
             folder = run_dir / platform
             from clipforge.output.metadata import build_metadata, write_clip_files
 
-            shown = candidate
-            if self._vod_shift:
-                shown = candidate.model_copy(
-                    update={
-                        "start": candidate.start + self._vod_shift,
-                        "end": candidate.end + self._vod_shift,
-                        "punchline_ts": candidate.punchline_ts + self._vod_shift,
-                    }
-                )
+            shown = candidate.model_copy(
+                update={
+                    "start": self._vod_time(candidate.start),
+                    "end": self._vod_time(candidate.end),
+                    "punchline_ts": self._vod_time(candidate.punchline_ts),
+                }
+            )
             metadata = build_metadata(
                 shown,
                 platform,
@@ -727,6 +739,7 @@ class Pipeline:
                 concat_body_outro(body, outro, paths["mp4"], cfg, encoder)
             else:
                 body.replace(paths["mp4"])
+            correct_loudness(paths["mp4"], cfg)
             problems = validate_output(paths["mp4"], cfg, preset, body_s=edl.duration_s, outro_s=outro_s)
             if problems:
                 text = "; ".join(problems)
@@ -754,8 +767,11 @@ class Pipeline:
                 "render",
                 f"Rendered {paths['mp4'].name}",
                 0.8,
+                kind="clip_ready",
                 file=str(paths["mp4"]),
                 thumb=str(thumb),
+                clip_id=candidate.clip_id,
+                start_s=shown.start,
             )
         return rendered, thumbs
 
@@ -771,9 +787,24 @@ class Pipeline:
         duration = options.outro_duration_s if options.outro_duration_s is not None else self.config.outro.duration_s
         return float(min(self.config.outro.max_s, max(self.config.outro.min_s, duration)))
 
+    def _in_focus(self, peak: float, windows: list[list[float]]) -> bool:
+        """True when a local peak falls inside one of the user's VOD ranges."""
+        when = self._vod_time(peak)
+        return any(float(start) <= when <= float(end) for start, end in windows)
+
+    def _vod_time(self, local_s: float) -> float:
+        """Map a time on the downloaded section back onto the VOD clock."""
+        for vod_start, local_start, length in self._spans:
+            if local_start - 0.05 <= local_s <= local_start + length + 0.05:
+                return vod_start + (local_s - local_start)
+        return local_s + self._vod_shift
+
     def _emit(self, job_id: str, stage: str, message: str, fraction: float, **payload) -> None:
         self._check()
-        self.bus.emit(ProgressEvent(job_id=job_id, stage=stage, message=message, fraction=fraction, payload=payload))
+        kind = str(payload.pop("kind", "progress"))
+        self.bus.emit(
+            ProgressEvent(job_id=job_id, stage=stage, message=message, fraction=fraction, payload=payload, kind=kind)
+        )
 
     def _check(self) -> None:
         if self._cancel:

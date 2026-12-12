@@ -18,6 +18,7 @@ class ProgressEvent(BaseModel):
     eta_seconds: float | None = None
     level: Literal["info", "warning", "error"] = "info"
     payload: dict[str, Any] = Field(default_factory=dict)
+    kind: str = "progress"
 
 
 EventSink = Callable[[ProgressEvent], None]

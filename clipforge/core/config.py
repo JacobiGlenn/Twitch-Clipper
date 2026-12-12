@@ -342,6 +342,7 @@ class ScoutConfig(_Strict):
     hud_sample_s: float = 1.5
     measure_loudness: bool = False
     concat_copy: bool = True
+    windows: int = 4
 
 
 class LexiconConfig(_Strict):

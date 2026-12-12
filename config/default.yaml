@@ -309,6 +309,7 @@ scout:
   hud_sample_s: 1.5
   measure_loudness: false
   concat_copy: true
+  windows: 4
 
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]

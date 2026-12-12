@@ -37,11 +37,18 @@ def shift_edl(edl: EDL, offset_s: float) -> EDL:
     )
 
 
-def guard_window(start: float, end: float, punchline: float, cuts: list[tuple[float, float]]) -> EDL:
-    """Keep the whole window when cuts would leave only a sliver of a fight."""
+def guard_window(
+    start: float,
+    end: float,
+    punchline: float,
+    cuts: list[tuple[float, float]],
+    min_s: float = 0,
+) -> EDL:
+    """Keep the whole window when cuts would drop it under the clip minimum."""
     edl = make_edl(start, end, punchline, cuts)
     window = end - start
-    if window > 1 and edl.duration_s < max(4.0, window * 0.5):
+    floor = max(min_s, 4.0 if window > 1 else 0.0)
+    if window + 1e-3 >= min_s and edl.duration_s + 1e-3 < max(floor, window * 0.5):
         return make_edl(start, end, punchline, [])
     return edl
 

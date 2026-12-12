@@ -42,9 +42,8 @@ def videos_root(destination: Path) -> Path:
 
 
 def platform_video_dir(destination: Path, platform: str, config: AppConfig) -> Path:
-    """Social-media folder inside ClipForge Videos. Existing folders are reused."""
-    label = config.output.platform_names.get(platform) or safe_token(platform, "Clip")
-    folder = videos_root(destination) / label
+    """One folder for every finished clip. Existing files stay, and new clips are added."""
+    folder = videos_root(destination)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

@@ -99,6 +99,8 @@ class Pipeline:
         self._source_folder: Path | None = None
         self._source_before: set[str] | None = None
         self._run_succeeded = False
+        self._resume_job = False
+        self._pick_seed = 0
 
     def _music_mix(self, request: JobRequest, cfg: AppConfig, candidate: Candidate, edl: EDL):
         """Background music for one clip. Off returns before any library scan."""
@@ -140,6 +142,7 @@ class Pipeline:
         self._run_succeeded = False
         self._cache_root = cache_dir(self.config.paths.settings_dirname)
         store = JobStore(self._cache_root / "jobs.sqlite")
+        self._resume_job = bool(job_id)
         if job_id:
             existing = store.get(job_id)
             if existing is None:
@@ -206,6 +209,8 @@ class Pipeline:
         self._watch_names = []
         self._spans = []
         self._transcript_cache = None
+        if cfg.output.shared is not None:
+            cfg.platforms = {**cfg.platforms, cfg.output.shared.key: cfg.output.shared}
 
         t0 = time.monotonic()
         self._emit(job_id, "ingest", "Reading the source", 0.0)
@@ -229,6 +234,7 @@ class Pipeline:
             self._source_before = {str(path.relative_to(folder)) for path in folder.rglob("*")} if existed else set()
         run_dir = self._cache_root / "jobs" / job_id
         run_dir.mkdir(parents=True, exist_ok=True)
+        self._pick_seed = self._load_seed(run_dir)
         if meta.url and meta.vod_id:
             work = vod_cache_dir(cfg, meta.vod_id) / "work"
         else:
@@ -251,7 +257,7 @@ class Pipeline:
 
         t0 = time.monotonic()
         self._emit(job_id, "select", "Choosing moments", 0.0)
-        platforms = options.platforms or list(cfg.platforms)
+        platforms = [cfg.output.shared.key] if cfg.output.shared is not None else (options.platforms or list(cfg.platforms))
         min_len, max_len = length_bounds(cfg, platforms, options.min_length_s, options.max_length_s)
         kept, review = self._select(features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache)
         if not kept and meta.clip_slug and review:
@@ -432,7 +438,14 @@ class Pipeline:
                 task["hud_score"] = score_hud_clip(
                     Path(task["media"]), hud, name, cfg, start_s=start, end_s=end, names=extra_names
                 )
-            ranked = sorted(tasks, key=lambda item: (item["hud_score"], item["candidate"].score), reverse=True)
+            from clipforge.select.candidates import vary_rank
+
+            ranked = vary_rank(
+                tasks,
+                lambda item: item["hud_score"] * 100 + item["candidate"].score,
+                cfg.selection.score_jitter,
+                getattr(self, "_pick_seed", 0),
+            )
             visible = [item for item in ranked if item["hud_score"] > 0]
             tasks = visible or ranked
             best = tasks[0]["hud_score"] if tasks else 0
@@ -488,6 +501,7 @@ class Pipeline:
             count=wanted,
             cache_dir=vod_dir,
             score_hud=False,
+            seed=getattr(self, "_pick_seed", 0),
         )
         self._pending_hud = (Path(take.path), hud, list(streamer_names(take.info, request.options.streamer_login, watch)))
         self._vod_shift = take.offset_s
@@ -778,7 +792,7 @@ class Pipeline:
 
     def _select(self, features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache: Cache):
         path = cache.path("candidates.json")
-        if cache.stage_done("select") and path.is_file():
+        if self._resume_job and cache.stage_done("select") and path.is_file():
             payload = json.loads(path.read_text(encoding="utf-8"))
             return [Candidate.model_validate(item) for item in payload["kept"]], [Candidate.model_validate(item) for item in payload["review"]]
         peaks = pick_peaks(features["fused"], cfg)
@@ -798,6 +812,7 @@ class Pipeline:
             mute_music=options.mute_music,
             sensitivity=cfg.selection.sensitivity,
             login=login,
+            seed=getattr(self, "_pick_seed", 0),
         )
         client = make_client(options.llm_provider, cfg)
         judged: list[Candidate] = []
@@ -1091,11 +1106,28 @@ class Pipeline:
             warnings.append("One clip failed and the rest kept going.")
             log_event(logger(), "clip_failed", error=type(exc).__name__)
 
-    def _clip_destination(self, request: JobRequest, meta: VodMetadata, platform: str) -> Path:
-        """Social-media folder that receives this platform's finished mp4 files."""
-        from clipforge.output.layout import platform_video_dir
+    def _load_seed(self, run_dir: Path) -> int:
+        """Reuse the seed when this job is resumed. A new run gets a new seed."""
+        import secrets
 
-        return platform_video_dir(Path(request.destination), platform, self.config)
+        path = run_dir / "seed.txt"
+        if self._resume_job and path.is_file():
+            try:
+                return int(path.read_text(encoding="utf-8").strip())
+            except ValueError:
+                pass
+        seed = secrets.randbits(31) or 1
+        path.write_text(f"{seed}\n", encoding="utf-8")
+        log_event(logger(), "pick_seed", seed=seed)
+        return seed
+
+    def _clip_destination(self, request: JobRequest, meta: VodMetadata, platform: str) -> Path:
+        """Folder that receives every finished mp4."""
+        from clipforge.output.layout import videos_root
+
+        folder = videos_root(Path(request.destination))
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def _clean_destination(self, destination: Path, *, succeeded: bool = True) -> None:
         """Remove what this job created. Files that were already in the folder stay."""
@@ -1376,7 +1408,9 @@ def apply_clip_edit(config: AppConfig, metadata: ClipMetadata, edl: EDL, layout:
 
 
 def rerender_clip(config: AppConfig, metadata_path: Path) -> list[Path]:
-    """Re-encode one clip (and its enabled platform copies) from saved source and EDL."""
+    """Re-encode one clip from saved source and EDL."""
+    if config.output.shared is not None:
+        config.platforms = {**config.platforms, config.output.shared.key: config.output.shared}
     seed = ClipMetadata.model_validate_json(metadata_path.read_text(encoding="utf-8"))
     edit = seed.edit or ClipEdit()
     wanted = set(edit.platforms) if edit.platforms else {seed.platform}

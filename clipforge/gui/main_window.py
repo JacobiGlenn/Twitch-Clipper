@@ -237,17 +237,8 @@ class MainWindow(QMainWindow):
         self.clip_count.setRange(1, 100)
         self.clip_count.setValue(self.config.gui.default_max_clips)
         self.clip_count.setPrefix("Clips  ")
-        self.platform_chips: dict[str, QPushButton] = {}
         defaults.addWidget(self.game)
         defaults.addWidget(self.clip_count)
-        for key in self.config.platforms:
-            chip = QPushButton(self.config.gui.platform_labels.get(key, key))
-            chip.setObjectName("platformChip")
-            chip.setCheckable(True)
-            chip.setChecked(key in self.config.gui.default_platforms)
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.platform_chips[key] = chip
-            defaults.addWidget(chip)
         defaults.addStretch(1)
         self.more = QPushButton("Advanced")
         self.more.setObjectName("textButton")
@@ -256,8 +247,6 @@ class MainWindow(QMainWindow):
         self.options = OptionsPanel(self.config)
         self.options.hide()
         self.options.max_clips.setValue(self.config.gui.default_max_clips)
-        for key, box in self.options.platforms.items():
-            box.setChecked(key in self.config.gui.default_platforms)
         self.unlimited = QPushButton("As many as it finds")
         self.unlimited.setObjectName("textButton")
         self.unlimited.setCheckable(True)
@@ -327,9 +316,6 @@ class MainWindow(QMainWindow):
         self.test_one.clicked.connect(lambda: self._begin(test=True))
         self.clip_count.valueChanged.connect(self.options.max_clips.setValue)
         self.options.max_clips.valueChanged.connect(self._sync_count_from_options)
-        for key, chip in self.platform_chips.items():
-            chip.toggled.connect(lambda checked, key=key: self._sync_platform(key, checked))
-            self.options.platforms[key].toggled.connect(lambda checked, key=key: self._sync_chip(key, checked))
         self.results.opened.connect(self._open_clip)
         self.results.selection_changed.connect(self._refresh_export)
         self.select_all.clicked.connect(lambda: self.results.select_all(True))
@@ -382,20 +368,6 @@ class MainWindow(QMainWindow):
         self.unlimited.setChecked(False)
         if self.clip_count.value() != value:
             self.clip_count.setValue(value)
-
-    def _sync_platform(self, key: str, checked: bool) -> None:
-        box = self.options.platforms.get(key)
-        if box is not None and box.isChecked() != checked:
-            box.setChecked(checked)
-
-    def _sync_chip(self, key: str, checked: bool) -> None:
-        chip = self.platform_chips.get(key)
-        if chip is not None and chip.isChecked() != checked:
-            chip.setChecked(checked)
-
-    def selected_platforms(self) -> list[str]:
-        """Platforms checked on the chips or in Advanced."""
-        return self.options.selected_platforms()
 
     def clip_limit(self) -> int | None:
         """None means keep every moment that clears the score."""
@@ -630,18 +602,11 @@ class MainWindow(QMainWindow):
             return
         source, is_url = found
         game = self.game_value()
-        platforms = self.selected_platforms()
-        if not platforms:
-            self._show_error("Turn on at least one platform: TikTok, Instagram, or Facebook.")
-            return
-        if test and platforms:
-            platforms = platforms[:1]
         login = self.options.streamer.text().strip() or None
         if not is_url and not login:
             login = self.config.gui.local_streamer_fallback
         options = JobOptions(
             mode="local_analysis" if not is_url else self.options.mode_value(),  # type: ignore[arg-type]
-            platforms=platforms,
             min_length_s=self._length_override(self.options.min_length.value(), self.config.selection.clip_min_s, game),
             max_length_s=self._length_override(self.options.max_length.value(), self.config.selection.clip_max_s, game),
             game=game,

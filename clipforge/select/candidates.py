@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import numpy as np
 
 from clipforge.core.config import AppConfig
@@ -45,6 +47,7 @@ def select_candidates(
     mute_music: bool,
     sensitivity: float,
     login: str = "streamer",
+    seed: int = 0,
 ) -> tuple[list[Candidate], list[Candidate]]:
     """Build, filter, score, and diversify candidates. Review-only items are the second list."""
     hz = config.sample_rate_hz
@@ -153,12 +156,25 @@ def select_candidates(
     review.extend(extra_review)
     limit = config.selection.max_clips
     if limit is not None and len(kept) > limit:
-        ranked = sorted(kept, key=lambda item: item.score, reverse=True)
+        ranked = vary_rank(kept, lambda item: item.score, config.selection.score_jitter, seed)
         review.extend(item.model_copy(update={"review_only": True}) for item in ranked[limit:])
         kept = sorted(ranked[:limit], key=lambda item: item.punchline_ts)
+    elif seed:
+        kept = vary_rank(kept, lambda item: item.score, config.selection.score_jitter, seed)
     for index, candidate in enumerate(kept, start=1):
         candidate.clip_id = index
     return kept, review
+
+
+def vary_rank(items: list, score_of, jitter: float, seed: int) -> list:
+    """Order by score, with a small seeded nudge so a rerun can pick a different near-tie."""
+    width = max(0.0, jitter)
+    if not seed or width == 0:
+        return sorted(items, key=score_of, reverse=True)
+    rng = random.Random(seed)
+    scored = [(score_of(item) + rng.uniform(-width, width), score_of(item), item) for item in items]
+    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    return [item for _nudged, _score, item in scored]
 
 
 def _needs_context(transcript: Transcript, start: float, punchline: float, config: AppConfig) -> bool:

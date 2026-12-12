@@ -45,18 +45,17 @@ clipforge run ./video.mp4 --dest ~/Clips --streamer yourlogin --mode local_analy
 clipforge feedback report
 ```
 
-Modes are `smart_skim` (default), `full_download`, and `local_analysis`. Platforms default to all three. `--llm off` is the default; heuristics score every moment. A cookies file is only for VODs your own account can already watch. Subscriber-only, private, and expired VODs fail with a short message.
+Modes are `smart_skim` (default), `full_download`, and `local_analysis`. Each clip is one vertical file. A new run can pick a different near-tie moment. `--llm off` is the default; heuristics score every moment. A cookies file is only for VODs your own account can already watch. Subscriber-only, private, and expired VODs fail with a short message.
 
 ## Output
 
 ```text
 <destination>/ClipForge Videos/
-  TikTok/  Instagram/  Facebook/
 ```
 
-Finished mp4 files go in those platform folders. If the folders already exist, new clips are added beside the ones already there. Work files, reports, and the log stay in the ClipForge cache for one hour so a failed run can still be read. The failure message names the log path.
+Each kept moment becomes one mp4 in ClipForge Videos. If the folder already exists, new clips are added beside the ones already there. Work files, reports, and the log stay in the ClipForge cache for one hour so a failed run can still be read. The failure message names the log path.
 
-The same clip id is used in every platform folder. Filenames look like `001_s8.6_funny_watch-this-moment_TT.mp4`.
+Filenames look like `fixturecaster_streamlocal_1.mp4`.
 
 ## Develop
 

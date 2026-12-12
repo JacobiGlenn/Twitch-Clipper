@@ -156,6 +156,7 @@ class SelectionConfig(_Strict):
     transcript_pad_s: float = 12
     max_transcript_spans: int = 16
     favor_fights: bool = False
+    score_jitter: float = 0.8
 
 
 class ScoringWeights(_Strict):
@@ -452,6 +453,7 @@ class ScoutConfig(_Strict):
     measure_loudness: bool = False
     concat_copy: bool = True
     windows: int = 4
+    pick_spread: float = 0.25
 
 
 class GuiConfig(_Strict):
@@ -491,14 +493,16 @@ class GuiConfig(_Strict):
 class OutputConfig(_Strict):
     """Final clip names. The destination folder keeps only these videos."""
 
-    filename: str = "{streamer}_stream{vod_id}_{platform}{n}.mp4"
+    filename: str = "{streamer}_stream{vod_id}_{n}.mp4"
     platform_names: dict[str, str] = Field(
         default_factory=lambda: {
             "tiktok": "TikTok",
             "instagram_reels": "Instagram",
             "facebook_reels": "Facebook",
+            "shared": "Clip",
         }
     )
+    shared: PlatformPreset | None = None
 
 
 class LexiconConfig(_Strict):

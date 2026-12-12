@@ -90,6 +90,7 @@ def fetch_fast_take(
     count: int = 1,
     cache_dir: Path | None = None,
     score_hud: bool = True,
+    seed: int = 0,
 ) -> FastTake:
     """Download one fight-sized section. The rest of the VOD stays on the server."""
     progress("Listening across the VOD for a fight")
@@ -111,7 +112,9 @@ def fetch_fast_take(
         progress("Using the saved listen of this VOD")
     if not hits:
         raise ClipForgeError("Could not listen to that VOD. Check the link and try again.")
-    hits.sort(key=lambda hit: hit.score, reverse=True)
+    from clipforge.select.candidates import vary_rank
+
+    hits = vary_rank(hits, lambda hit: hit.score, max(hit.score for hit in hits) * config.scout.pick_spread, seed)
     names = streamer_names(info, *names)
     log_event(
         logger(),

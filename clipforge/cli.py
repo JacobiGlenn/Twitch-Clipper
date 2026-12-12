@@ -142,7 +142,6 @@ def run(
     dest: Path = typer.Option(..., "--dest", help="Destination folder. Created if needed."),
     streamer: str | None = typer.Option(None, "--streamer", help="Twitch login. Required for local files."),
     mode: str = typer.Option("smart_skim", "--mode", help="smart_skim, full_download, or local_analysis."),
-    platform: list[str] = typer.Option([], "--platform", help="Repeat to limit platforms. Default is all three."),
     min_length: float | None = typer.Option(None, "--min-length"),
     max_length: float | None = typer.Option(None, "--max-length"),
     max_clips: int | None = typer.Option(None, "--max-clips"),
@@ -187,7 +186,6 @@ def run(
         raise typer.BadParameter("Provide a URL or a file.")
     options = JobOptions(
         mode=mode,  # type: ignore[arg-type]
-        platforms=list(platform),
         min_length_s=min_length,
         max_length_s=max_length,
         max_clips=max_clips,

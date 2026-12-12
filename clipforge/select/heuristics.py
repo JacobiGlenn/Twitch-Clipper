@@ -80,10 +80,12 @@ def platform_fits(
     }
     if category in {"drama_controversial", "chat_interaction"}:
         values["facebook_reels"] = max(0.0, values["facebook_reels"] - 1.5)
+    values["shared"] = max(values.values())
     notes = {
         "tiktok": "Hook and energy in a short vertical clip.",
         "instagram_reels": "Clean picture and a rewatchable beat.",
         "facebook_reels": "Readable to someone who does not watch the channel.",
+        "shared": "One vertical file for every app.",
     }
     for key, score in values.items():
         if key not in presets:

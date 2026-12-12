@@ -71,7 +71,7 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert window._source() == ("https://www.twitch.tv/videos/2956233994", True)
     assert window.game_value() == app_config.gui.default_game
     assert window.clip_limit() == app_config.gui.default_max_clips
-    assert window.platform_chips["tiktok"].isChecked()
+    assert window.clip_count.prefix().startswith("Clips")
     assert "free" in window.space_label.text()
     assert window.job_view.back_button.text() == "Back"
     assert window.job_view.cancel_button.text() == "Cancel"
@@ -94,7 +94,7 @@ def test_advanced_drawer_holds_the_rest(app_config) -> None:
     assert window.options.isHidden()
     window.more.setChecked(True)
     assert window.options.isHidden() is False
-    assert window.options.platforms["tiktok"].isChecked()
+    assert window.options.min_length.value() == app_config.selection.clip_min_s
     window.more.setChecked(False)
     assert window.options.isHidden()
 

@@ -20,13 +20,6 @@ _MODES = (
     ("Best quality — the whole VOD", "full_download"),
     ("A video already on this Mac", "local_analysis"),
 )
-_PLATFORM_LABELS = {
-    "tiktok": "TikTok",
-    "instagram_reels": "Instagram Reels",
-    "facebook_reels": "Facebook Reels",
-}
-
-
 class OptionsPanel(QWidget):
     """The options the CLI flags also cover."""
 
@@ -38,9 +31,6 @@ class OptionsPanel(QWidget):
         self.mode = QComboBox()
         for label, value in _MODES:
             self.mode.addItem(label, value)
-        self.platforms = {key: QCheckBox(_PLATFORM_LABELS.get(key, key)) for key in config.platforms}
-        for box in self.platforms.values():
-            box.setChecked(True)
         self.min_length = QDoubleSpinBox()
         self.min_length.setRange(5, 180)
         self.min_length.setValue(config.selection.clip_min_s)
@@ -76,8 +66,6 @@ class OptionsPanel(QWidget):
         self.streamer.setPlaceholderText("Only needed for a video file")
         self.music = MusicPanel()
         form.addRow("How to fetch", self.mode)
-        for key, box in self.platforms.items():
-            form.addRow(_PLATFORM_LABELS.get(key, key), box)
         form.addRow("Shortest clip", self.min_length)
         form.addRow("Longest clip", self.max_length)
         form.addRow("How many", self.max_clips)
@@ -88,10 +76,6 @@ class OptionsPanel(QWidget):
         form.addRow("AI judge", self.llm)
         form.addRow("Streamer", self.streamer)
         form.addRow(self.music)
-
-    def selected_platforms(self) -> list[str]:
-        """Checked platform keys."""
-        return [key for key, box in self.platforms.items() if box.isChecked()]
 
     def mode_value(self) -> str:
         """Run mode key, not the label on screen."""

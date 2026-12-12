@@ -1,4 +1,4 @@
-"""End-to-end local run: three platform files, reports, and a resume that skips finished stages."""
+"""End-to-end local run: one file per clip, reports, and a resume that skips finished stages."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _request(dest: Path, fixture: dict[str, Path]) -> JobRequest:
     )
 
 
-def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
+def test_local_fixture_renders_one_file_per_clip(tmp_path, app_config) -> None:
     fixture = build_render_fixture(tmp_path / "src", app_config)
     dest = tmp_path / "out"
     summary = Pipeline(app_config).run(_request(dest, fixture))
@@ -33,16 +33,12 @@ def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
     videos_root = dest / "ClipForge Videos"
     assert videos_root.is_dir()
     assert {path.name for path in dest.iterdir()} == {"ClipForge Videos"}
-    platform_dirs = [path for path in videos_root.iterdir() if path.is_dir()]
-    assert platform_dirs
-    videos = sorted(path for path in videos_root.rglob("*.mp4"))
+    videos = sorted(path for path in videos_root.glob("*.mp4"))
     assert videos
-    assert all(path.parent.parent == videos_root for path in videos)
-    assert all(path.suffix == ".mp4" for folder in platform_dirs for path in folder.iterdir())
+    assert all(path.parent == videos_root for path in videos)
+    assert {path.name for path in videos_root.iterdir()} == {path.name for path in videos}
     names = {path.name for path in videos}
-    assert any(name.startswith("fixturecaster_stream") and "_TikTok" in name for name in names)
-    assert any("_Instagram" in name for name in names)
-    assert any("_Facebook" in name for name in names)
+    assert all(name.startswith("fixturecaster_stream") and name.endswith(".mp4") for name in names)
     from clipforge.core.paths import cache_dir
 
     jobs = list((cache_dir(app_config.paths.settings_dirname) / "jobs").glob("*"))
@@ -62,7 +58,10 @@ def test_local_fixture_renders_three_platforms(tmp_path, app_config) -> None:
         stems.setdefault(meta["clip_id"], set()).add(meta["platform"])
         post = meta_path.with_name(meta_path.stem + "_post.txt").read_text(encoding="utf-8")
         assert "fixturecaster" in post
-    assert any(len(platforms) == 3 for platforms in stems.values())
+        assert meta["platform"] == "shared"
+    assert stems
+    assert all(platforms == {"shared"} for platforms in stems.values())
+    assert len(videos) == len(stems)
     transcript = next((cache_dir(app_config.paths.settings_dirname)).rglob("transcript.json"))
     stamp = transcript.stat().st_mtime_ns
     Pipeline(app_config).run(_request(dest, fixture))

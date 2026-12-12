@@ -8,10 +8,9 @@ from clipforge.output.layout import final_clip_name, unique_output
 
 
 def test_final_name_uses_yaml_template(app_config) -> None:
-    name = final_clip_name(app_config, "Shroud", "2956233994", "facebook_reels", 1)
-    assert name == "Shroud_stream2956233994_Facebook1.mp4"
-    assert final_clip_name(app_config, "Shroud", "2956233994", "tiktok", 2) == "Shroud_stream2956233994_TikTok2.mp4"
-    assert final_clip_name(app_config, "Shroud", "2956233994", "instagram_reels", 1) == "Shroud_stream2956233994_Instagram1.mp4"
+    name = final_clip_name(app_config, "Shroud", "2956233994", "shared", 1)
+    assert name == "Shroud_stream2956233994_1.mp4"
+    assert final_clip_name(app_config, "Shroud", "2956233994", "shared", 2) == "Shroud_stream2956233994_2.mp4"
 
 
 def test_destination_cleanup_keeps_videos_and_other_user_files(tmp_path: Path, app_config) -> None:

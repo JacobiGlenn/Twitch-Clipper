@@ -127,6 +127,7 @@ selection:
   transcript_pad_s: 12
   max_transcript_spans: 16
   favor_fights: false
+  score_jitter: 0.8
 
 scoring:
   weights:
@@ -431,13 +432,36 @@ scout:
   measure_loudness: false
   concat_copy: true
   windows: 4
+  pick_spread: 0.25
 
 output:
-  filename: "{streamer}_stream{vod_id}_{platform}{n}.mp4"
+  filename: "{streamer}_stream{vod_id}_{n}.mp4"
   platform_names:
     tiktok: TikTok
     instagram_reels: Instagram
     facebook_reels: Facebook
+    shared: Clip
+  shared:
+    key: shared
+    suffix: CL
+    min_length_s: 25
+    max_length_s: 45
+    hard_max_s: 90
+    fit_threshold: 0
+    safe_top: 220
+    safe_bottom: 480
+    safe_left: 60
+    safe_right: 140
+    caption_style: pop
+    max_words_per_chunk: 4
+    max_lines: 2
+    hook_duration_s: 2.5
+    hashtag_min: 3
+    hashtag_max: 5
+    hashtags: ["twitch", "livestream", "clips", "gaming"]
+    post_caption_style: punchy
+    loudness_lufs: -14
+    true_peak_dbtp: -1
 
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]

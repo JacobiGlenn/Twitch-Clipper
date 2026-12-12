@@ -78,6 +78,33 @@ def setup(
     typer.echo(path)
 
 
+@app.command("music-verify")
+def music_verify() -> None:
+    """Check that each music source page still states the recorded license terms."""
+    from clipforge.audio.licenses import verify_sources
+
+    failed = False
+    for check in verify_sources():
+        if check.ok:
+            typer.echo(f"{check.key}: ok")
+        else:
+            failed = True
+            detail = check.error or ", ".join(check.missing)
+            typer.echo(f"{check.key}: failed ({detail})", err=True)
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command("music-download")
+def music_download(dest: Path | None = typer.Option(None, "--dest", help="Folder for downloaded tracks.")) -> None:
+    """Download catalog tracks whose license pages still match the recorded terms."""
+    from clipforge.audio.download import download_verified
+
+    paths = download_verified(load_config(), dest)
+    for path in paths:
+        typer.echo(path)
+
+
 @app.command("gui")
 def gui() -> None:
     """Open the desktop window."""
@@ -110,6 +137,10 @@ def run(
     audio_track: int = typer.Option(1, "--audio-track"),
     avatar: Path | None = typer.Option(None, "--avatar"),
     mute_music: bool = typer.Option(False, "--mute-music"),
+    background_music: bool = typer.Option(False, "--background-music/--no-background-music"),
+    music_level: float | None = typer.Option(None, "--music-level", help="Background music gain, 0 to 1. Default comes from config/music.yaml."),
+    source_audio_level: float | None = typer.Option(None, "--source-audio-level", help="Game and stream audio gain, 0 to 1."),
+    music_folder: Path | None = typer.Option(None, "--music-folder", help="Folder of licensed tracks with a manifest.yaml."),
     filler_cut: bool = typer.Option(False, "--filler-cut"),
     resume: str | None = typer.Option(None, "--resume", help="Resume a job id in this destination."),
 ) -> None:
@@ -143,6 +174,10 @@ def run(
         audio_track=audio_track,
         layout=layout,  # type: ignore[arg-type]
         mute_music=mute_music,
+        background_music=background_music,
+        music_level=music_level,
+        source_audio_level=source_audio_level,
+        music_folder=str(music_folder) if music_folder else None,
         cookies_file=str(cookies) if cookies else None,
         chat_path=str(chat) if chat else None,
         chat_offset_s=chat_offset,

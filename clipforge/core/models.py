@@ -193,6 +193,10 @@ class JobOptions(BaseModel):
     focus_windows: list[list[float]] = Field(default_factory=list)
     game: str = "general"
     test_one: bool = False
+    background_music: bool = False
+    music_level: float | None = None
+    source_audio_level: float | None = None
+    music_folder: str | None = None
 
 
 class JobRequest(BaseModel):
@@ -308,6 +312,9 @@ class ClipEdit(BaseModel):
     trim_end_s: float | None = None
     cut_word_indices: list[int] = Field(default_factory=list)
     platforms: list[str] = Field(default_factory=list)
+    background_music: bool = False
+    music_level: float | None = None
+    source_audio_level: float | None = None
 
     @field_validator("hook_title")
     @classmethod
@@ -383,6 +390,8 @@ class ClipMetadata(BaseModel):
     words: list[WordToken] = Field(default_factory=list)
     files: dict[str, str] = Field(default_factory=dict)
     edit: ClipEdit | None = None
+    music_track: str | None = None
+    music_attribution: str | None = None
 
 
 class StageRecord(BaseModel):

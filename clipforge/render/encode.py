@@ -14,6 +14,8 @@ from clipforge.ingest.probe import normalization_filters
 from clipforge.render.hw import video_codec_args
 from clipforge.render.loudness import loudnorm_filter, measure
 
+# MusicMix is imported only when a caller passes a mix. The disabled path does not load it.
+
 
 def render_body(
     source: Path,
@@ -27,20 +29,25 @@ def render_body(
     *,
     audio_index: int,
     bleeps: list[tuple[float, float]],
+    music=None,
 ) -> Path:
     """Encode the clip body without the outro."""
     measured = None
     if config.encode.measure_loudness:
         wav = dest.with_suffix(".analysis.wav")
-        _render_audio(source, wav, edl, config, audio_index, bleeps, measured=None, apply_loudnorm=False)
+        _render_audio(source, wav, edl, config, audio_index, bleeps, measured=None, apply_loudnorm=False, music=music)
         measured = measure(wav, config)
-    graph = _video_graph(edl, probe, plan, ass_path, config, audio_index, bleeps, measured)
+    graph = _video_graph(edl, probe, plan, ass_path, config, audio_index, bleeps, measured, music=music)
     enc = config.encode
+    inputs = ["-i", str(source)]
+    if music is not None:
+        from clipforge.audio.mix import input_args
+
+        inputs.extend(input_args(music))
     run_ffmpeg(
         config,
         [
-            "-i",
-            str(source),
+            *inputs,
             "-filter_complex",
             graph,
             "-map",
@@ -166,11 +173,17 @@ def _render_audio(
     measured: dict[str, str] | None,
     *,
     apply_loudnorm: bool,
+    music=None,
 ) -> None:
-    graph = _audio_graph(edl, config, audio_index, bleeps, measured, apply_loudnorm=apply_loudnorm)
+    graph = _audio_graph(edl, config, audio_index, bleeps, measured, apply_loudnorm=apply_loudnorm, music=music)
+    inputs = ["-i", str(source)]
+    if music is not None:
+        from clipforge.audio.mix import input_args
+
+        inputs.extend(input_args(music))
     run_ffmpeg(
         config,
-        ["-i", str(source), "-filter_complex", graph, "-map", "[aout]", str(dest)],
+        [*inputs, "-filter_complex", graph, "-map", "[aout]", str(dest)],
     )
 
 
@@ -203,6 +216,7 @@ def _audio_graph(
     measured: dict[str, str] | None,
     *,
     apply_loudnorm: bool = True,
+    music=None,
 ) -> str:
     enc = config.encode
     fade = config.edit.audio_crossfade_s
@@ -236,6 +250,12 @@ def _audio_graph(
         )
         parts.append("[ducked][beep]amix=inputs=2:normalize=0:duration=first[ableep]")
         current = "ableep"
+    if music is not None:
+        from clipforge.audio.mix import mix_filters
+        from clipforge.audio.settings import load_music_settings
+
+        extra, current = mix_filters(current, music, load_music_settings(), enc.audio_rate)
+        parts.extend(extra)
     if apply_loudnorm:
         parts.append(f"[{current}]{loudnorm_filter(config, measured)}[aout]")
     else:
@@ -252,6 +272,7 @@ def _video_graph(
     audio_index: int,
     bleeps: list[tuple[float, float]],
     measured: dict[str, str] | None,
+    music=None,
 ) -> str:
     norm = ",".join(normalization_filters(probe, config.encode.fps))
     prefix = f"{norm},setpts=PTS-STARTPTS" if norm else "setpts=PTS-STARTPTS"
@@ -266,7 +287,7 @@ def _video_graph(
         chain = chain.replace(f"[vout{index}]", f"[v{index}]")
         video_parts.append(chain)
         vlabels.append(f"[v{index}]")
-    audio = _audio_graph(edl, config, audio_index, bleeps, measured)
+    audio = _audio_graph(edl, config, audio_index, bleeps, measured, music=music)
     # audio graph ends in [aout] and starts from [0:a]. Combine.
     if len(vlabels) == 1:
         video_tail = f"{vlabels[0]}null[vcat]"

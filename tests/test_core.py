@@ -86,5 +86,5 @@ def test_core_does_not_import_gui() -> None:
                 continue
             for name in names:
                 assert not name.startswith("PySide6"), path
-                if path.name != "cli.py":
+                if path.name not in {"cli.py", "desktop.py"}:
                     assert not name.startswith("clipforge.gui"), path

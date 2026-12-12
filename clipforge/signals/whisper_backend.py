@@ -10,6 +10,22 @@ from clipforge.core.ffmpeg import run_ffmpeg
 from clipforge.core.models import Transcript, WordToken
 
 
+def _compat_pyav() -> None:
+    """Drop metadata_errors. faster-whisper sends it, and PyAV 19 rejects it."""
+    import av
+
+    if getattr(av.open, "_clipforge_wrapped", False):
+        return
+    original = av.open
+
+    def open_compat(*args, **kwargs):
+        kwargs.pop("metadata_errors", None)
+        return original(*args, **kwargs)
+
+    open_compat._clipforge_wrapped = True  # type: ignore[attr-defined]
+    av.open = open_compat  # type: ignore[method-assign]
+
+
 def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, float]] | None = None) -> Transcript:
     """Transcribe the whole file, or only the given source spans."""
     try:
@@ -19,19 +35,14 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
             "No transcript file was provided and faster-whisper is not installed. "
             "Install the whisper extra or pass --transcript."
         ) from exc
-    device = config.whisper.device
-    compute = config.whisper.compute_type_cpu
-    if device == "auto":
-        device = "cpu"
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                device = "cuda"
-                compute = config.whisper.compute_type_gpu
-        except Exception:
-            device = "cpu"
-    model = WhisperModel(config.whisper.model, device=device, compute_type=compute)
+    device, compute = _device(config)
+    _compat_pyav()
+    try:
+        model = WhisperModel(config.whisper.model, device=device, compute_type=compute)
+    except Exception:
+        if device == "cpu":
+            raise
+        model = WhisperModel(config.whisper.model, device="cpu", compute_type=config.whisper.compute_type_cpu)
     words: list[WordToken] = []
     ranges = spans or [(0.0, 10**9)]
     for start, end in ranges:
@@ -60,6 +71,28 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
         if spans is None:
             break
     return Transcript(words=words, language=config.whisper.language, source="faster-whisper")
+
+
+def _device(config: AppConfig) -> tuple[str, str]:
+    """Prefer the GPU, then Apple Silicon, then CPU. A failed device falls back later."""
+    if config.whisper.device != "auto":
+        compute = config.whisper.compute_type_gpu if config.whisper.device != "cpu" else config.whisper.compute_type_cpu
+        return config.whisper.device, compute
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda", config.whisper.compute_type_gpu
+    except Exception:
+        pass
+    try:
+        import ctranslate2
+
+        if "mps" in set(ctranslate2.get_supported_devices()):
+            return "mps", "int8"
+    except Exception:
+        pass
+    return "cpu", config.whisper.compute_type_cpu
 
 
 def _cut(audio_path: Path, start: float, end: float, config: AppConfig) -> Path:

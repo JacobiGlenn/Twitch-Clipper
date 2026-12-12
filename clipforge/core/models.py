@@ -190,6 +190,8 @@ class JobOptions(BaseModel):
     logo_path: str | None = None
     transcript_path: str | None = None
     streamer_login: str | None = None
+    focus_windows: list[list[float]] = Field(default_factory=list)
+    game: str = "general"
 
 
 class JobRequest(BaseModel):

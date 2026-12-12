@@ -22,6 +22,21 @@ def subtract_ranges(start: float, end: float, cuts: list[tuple[float, float]]) -
     return spans
 
 
+def shift_edl(edl: EDL, offset_s: float) -> EDL:
+    """Move source times so they match a file that starts at offset_s of the VOD."""
+    return edl.model_copy(
+        update={
+            "segments": [
+                segment.model_copy(update={"src_start": segment.src_start - offset_s, "src_end": segment.src_end - offset_s})
+                for segment in edl.segments
+            ],
+            "punchline_ts": edl.punchline_ts - offset_s,
+            "source_start": edl.source_start - offset_s,
+            "source_end": edl.source_end - offset_s,
+        }
+    )
+
+
 def make_edl(start: float, end: float, punchline: float, cuts: list[tuple[float, float]]) -> EDL:
     """Build an EDL. With no cuts this is a single segment."""
     spans = subtract_ranges(start, end, cuts)

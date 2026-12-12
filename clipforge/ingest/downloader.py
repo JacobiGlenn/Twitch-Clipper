@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from clipforge.core.config import AppConfig
@@ -12,6 +13,24 @@ from clipforge.core.logging import log_event, logger
 from clipforge.core.models import DownloadResult
 from clipforge.ingest.sections import format_td_time, format_ytdlp_section
 from clipforge.ingest.twitch_meta import classify_download_error
+
+
+_cancel = threading.Event()
+
+
+def request_cancel() -> None:
+    """Ask the current download to stop."""
+    _cancel.set()
+
+
+def clear_cancel() -> None:
+    """Allow the next download to run."""
+    _cancel.clear()
+
+
+def _progress_hook(_status: dict) -> None:
+    if _cancel.is_set():
+        raise ClipForgeError("Cancelled.")
 
 
 class YtDlpDownloader:
@@ -50,6 +69,7 @@ class YtDlpDownloader:
         sections: list[tuple[float, float]] | None,
         cookies: Path | None,
         config: AppConfig,
+        merge: bool = True,
     ) -> DownloadResult:
         """Download the full video or the given time ranges."""
         from yt_dlp import YoutubeDL
@@ -58,8 +78,10 @@ class YtDlpDownloader:
         dest.parent.mkdir(parents=True, exist_ok=True)
         opts = self._base_opts(cookies, download=True)
         opts["format"] = fmt
-        opts["outtmpl"] = str(dest)
-        opts["merge_output_format"] = "mp4"
+        opts["outtmpl"] = str(dest.with_suffix("")) + ".%(ext)s"
+        if merge:
+            opts["merge_output_format"] = "mp4"
+        opts["progress_hooks"] = [_progress_hook]
         if sections:
             ranges = [(start, end) for start, end in sections]
             opts["download_ranges"] = download_range_func(None, ranges)

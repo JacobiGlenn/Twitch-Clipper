@@ -23,7 +23,7 @@ def _rate(value: str | None) -> float:
     return float(value)
 
 
-def probe_media(path: Path, config: AppConfig) -> MediaProbe:
+def probe_media(path: Path, config: AppConfig, *, allow_audio_only: bool = False) -> MediaProbe:
     """Read format and stream metadata."""
     if not path.is_file():
         raise ClipForgeError(f"File not found: {path}")
@@ -82,10 +82,10 @@ def probe_media(path: Path, config: AppConfig) -> MediaProbe:
                     language=(stream.get("tags") or {}).get("language"),
                 )
             )
-    if video is None:
-        raise ClipForgeError(f"No video stream in {path.name}.")
+    if video is None and not allow_audio_only:
+        raise ClipForgeError(f"{path.name} has no picture. ClipForge needs a file with picture and sound.")
     if not audio:
-        warnings.append("No audio stream found.")
+        raise ClipForgeError(f"{path.name} has no sound. ClipForge needs a file with picture and sound.")
     return MediaProbe(
         path=str(path),
         duration_s=duration or (video.duration_s if video else 0),

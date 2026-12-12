@@ -67,10 +67,14 @@ def analyze_audio(path: Path, config: AppConfig) -> dict[str, np.ndarray]:
         & (rms_db >= config.signals.music_min_rms_db)
         & (modulation < config.signals.music_modulation_max)
     ).astype(np.float64)
+    impulse = onset / (loud + config.signals.mad_epsilon)
+    win = max(1, int(round(0.6 * hz)))
+    burst = np.convolve(impulse, np.ones(win) / win, mode="same")
     return {
         "audio_loudness": loud,
         "audio_onset": onset,
         "audio_shout": shout_arr,
+        "audio_burst": burst,
         "silence": silence,
         "speech_energy": speech,
         "music": music,

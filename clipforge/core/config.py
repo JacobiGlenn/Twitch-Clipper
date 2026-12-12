@@ -38,6 +38,7 @@ class ToolConfig(_Strict):
     ytdlp_format_skim_audio: str
     section_pad_s: float
     section_merge_gap_s: float
+    section_render_pad_s: float = 2
     bitrate_fallback_bps: int
 
 
@@ -68,6 +69,7 @@ class SignalWeights(_Strict):
     transcript_rate: float
     visual_motion: float
     visual_cut: float
+    audio_burst: float = 0
 
 
 class SignalsConfig(_Strict):
@@ -129,6 +131,9 @@ class SelectionConfig(_Strict):
     needs_context_s: float
     loading_audio_z_max: float
     loading_speech_max: float
+    transcript_pad_s: float = 12
+    max_transcript_spans: int = 16
+    favor_fights: bool = False
 
 
 class ScoringWeights(_Strict):
@@ -273,6 +278,28 @@ class WhisperConfig(_Strict):
     language: str
 
 
+class GameProfile(_Strict):
+    """Overrides for one kind of VOD. Missing numbers keep the general config."""
+
+    label: str = ""
+    clip_min_s: float | None = None
+    clip_max_s: float | None = None
+    lead_s: float | None = None
+    lead_min_s: float | None = None
+    lead_max_s: float | None = None
+    payoff_tail_s: float | None = None
+    payoff_min_s: float | None = None
+    payoff_max_s: float | None = None
+    min_speech_fraction: float | None = None
+    transcript_pad_s: float | None = None
+    max_transcript_spans: int | None = None
+    platform_min_s: float | None = None
+    platform_max_s: float | None = None
+    hook_fallback: str | None = None
+    favor_fights: bool = False
+    weights: dict[str, float] = Field(default_factory=dict)
+
+
 class LexiconConfig(_Strict):
     laughter_emotes: list[str]
     hype_emotes: list[str]
@@ -373,6 +400,7 @@ class AppConfig(_Strict):
     llm: LLMSettings
     whisper: WhisperConfig
     lexicon: LexiconConfig
+    games: dict[str, GameProfile] = Field(default_factory=dict)
     platforms: dict[str, PlatformPreset]
     caption_styles: dict[str, CaptionStyle]
     sensitive_terms: SensitiveTerms = Field(default_factory=lambda: SensitiveTerms(tiers={}, leetspeak={}))

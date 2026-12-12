@@ -100,7 +100,8 @@ def run(
     caption_style: str | None = typer.Option(None, "--caption-style"),
     outro: bool = typer.Option(True, "--outro/--no-outro"),
     outro_seconds: float | None = typer.Option(None, "--outro-seconds"),
-    llm: str = typer.Option("off", "--llm", help="off, anthropic, openai, or ollama."),
+    llm: str = typer.Option("off", "--llm", help="off, anthropic, openai, or ollama. Off needs no API key."),
+    game: str = typer.Option("valorant", "--game", help="valorant or general. Valorant follows fights, not talking."),
     chat: Path | None = typer.Option(None, "--chat"),
     chat_offset: float = typer.Option(0, "--chat-offset"),
     cookies: Path | None = typer.Option(None, "--cookies", help="Netscape cookies for content your account can already view."),
@@ -137,6 +138,7 @@ def run(
         outro_enabled=outro,
         outro_duration_s=outro_seconds,
         llm_provider=llm,  # type: ignore[arg-type]
+        game=game,
         filler_cut=filler_cut,
         audio_track=audio_track,
         layout=layout,  # type: ignore[arg-type]

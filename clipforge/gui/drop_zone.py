@@ -14,22 +14,18 @@ class DropZone(QLabel):
     files_dropped = Signal(list)
 
     def __init__(self) -> None:
-        super().__init__("Choose a destination folder before dropping a VOD or a file.")
+        super().__init__("Or drop a video file here.")
         self.setAcceptDrops(False)
         self.setEnabled(False)
         self.setWordWrap(True)
-        self.setMinimumHeight(140)
+        self.setMinimumHeight(72)
         self.setObjectName("dropZone")
 
     def set_ready(self, ready: bool) -> None:
         """Enable drops only after the destination is set."""
         self.setEnabled(ready)
         self.setAcceptDrops(ready)
-        self.setText(
-            "Drop a Twitch VOD link or video files."
-            if ready
-            else "Choose a destination folder before dropping a VOD or a file."
-        )
+        self.setText("Or drop a video file here." if ready else "Drop a video file here once a folder is ready.")
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
         if self.isEnabled() and (event.mimeData().hasUrls() or event.mimeData().hasText()):

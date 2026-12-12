@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from clipforge.core.config import AppConfig
-from clipforge.core.errors import VodUnavailableError
+from clipforge.core.errors import ClipForgeError, VodUnavailableError
 from clipforge.core.logging import log_event, logger
 from clipforge.core.models import VodMetadata
 from clipforge.core.util import parse_helix_duration
@@ -35,6 +35,8 @@ _UNAVAILABLE = (
 def classify_download_error(message: str) -> Exception:
     """Turn a downloader error into a short message. Never a bypass hint."""
     lower = message.lower()
+    if "cancel" in lower:
+        return ClipForgeError("Cancelled.")
     if any(token in lower for token in _UNAVAILABLE):
         if any(token in lower for token in ("subscriber", "entitlement", "sub only", "login required", "no access")):
             return VodUnavailableError(
@@ -42,7 +44,11 @@ def classify_download_error(message: str) -> Exception:
                 "If your own account can already watch it, pass a cookies file and try again."
             )
         return VodUnavailableError("This VOD is missing, private, or expired. Nothing was downloaded.")
-    return VodUnavailableError(f"Could not read this Twitch video. {message.strip()[-300:]}")
+    if any(token in lower for token in ("ffmpeg", "mp4", "postprocess", "requested format", "no video")):
+        return ClipForgeError(
+            "That link did not come back as a video with picture and sound. Check the link and try again."
+        )
+    return ClipForgeError("Could not download that video. Check the link and your connection.")
 
 
 def metadata_from_info(parsed: ParsedUrl, info: dict) -> VodMetadata:

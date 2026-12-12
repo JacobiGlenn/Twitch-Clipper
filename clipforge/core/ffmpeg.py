@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -82,20 +83,46 @@ def tools(config: AppConfig) -> tuple[str, str]:
     return ffmpeg_path, resolve_ffprobe(ffmpeg_path, config.tools.ffprobe)
 
 
+_running: list[subprocess.Popen[str]] = []
+_running_lock = threading.Lock()
+
+
+def kill_running() -> None:
+    """Stop every ffmpeg process this app started. Used by Cancel."""
+    with _running_lock:
+        procs = list(_running)
+    for proc in procs:
+        if proc.poll() is None:
+            proc.kill()
+
+
 def run_ffmpeg(config: AppConfig, args: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     """Run ffmpeg. Raise ClipForgeError with the tail of stderr on failure."""
     binary, _ = tools(config)
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         [binary, "-y", "-hide_banner", *args],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
-        check=False,
     )
+    with _running_lock:
+        _running.append(proc)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        stdout, stderr = proc.communicate()
+        raise ClipForgeError("ffmpeg took too long and was stopped.") from None
+    finally:
+        with _running_lock:
+            if proc in _running:
+                _running.remove(proc)
     if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip()[-2000:]
+        tail = (stderr or stdout or "").strip()[-2000:]
+        if proc.returncode < 0:
+            raise ClipForgeError("Cancelled.")
         raise ClipForgeError(f"ffmpeg failed: {tail}")
-    return proc
+    return subprocess.CompletedProcess(proc.args, proc.returncode or 0, stdout, stderr)
 
 
 def run_ffprobe(config: AppConfig, args: list[str]) -> subprocess.CompletedProcess[str]:

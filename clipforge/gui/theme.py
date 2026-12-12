@@ -1,0 +1,76 @@
+"""One quiet palette. The accent is only for the button that starts a run."""
+
+
+def style_sheet() -> str:
+    """Qt stylesheet for the desktop window."""
+    return """
+    QWidget {
+        background: #141311;
+        color: #f4f0e6;
+        font-family: "Avenir Next", "Helvetica Neue", sans-serif;
+        font-size: 15px;
+    }
+    QLabel { background: transparent; }
+    QLabel#hero {
+        font-size: 34px;
+        font-weight: 600;
+    }
+    QLabel#hint, QLabel#destinationChip, QLabel#spaceLabel {
+        color: #a39e93;
+        font-size: 15px;
+    }
+    QLabel#stageTitle { font-size: 28px; font-weight: 600; background: transparent; }
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget, QTableWidget {
+        background: #1e1c19;
+        color: #f4f0e6;
+        border: 1px solid #3a362f;
+        border-radius: 12px;
+        padding: 10px 12px;
+        selection-background-color: #ff5c2a;
+        selection-color: #1a0d08;
+    }
+    QLineEdit#linkInput {
+        font-size: 18px;
+        padding: 16px 18px;
+        min-height: 28px;
+    }
+    QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+        border-color: #ff5c2a;
+    }
+    QPushButton#primary {
+        background: #ff5c2a;
+        color: #1a0d08;
+        border: none;
+        border-radius: 12px;
+        padding: 14px 18px;
+        font-size: 17px;
+        font-weight: 600;
+    }
+    QPushButton#primary:hover { background: #ff7348; }
+    QPushButton#primary:disabled { background: #3a362f; color: #8a847a; }
+    QPushButton#textButton, QPushButton#chooseDestination {
+        background: transparent;
+        color: #d9d3c7;
+        border: none;
+        text-align: left;
+        padding: 2px 0;
+    }
+    QPushButton#textButton:hover, QPushButton#chooseDestination:hover { color: #ffffff; }
+    QPushButton#textButton:checked { color: #ff5c2a; }
+    QScrollArea { border: none; background: transparent; }
+    QCheckBox { background: transparent; spacing: 8px; }
+    QProgressBar {
+        background: #1e1c19;
+        border: none;
+        border-radius: 6px;
+        max-height: 8px;
+    }
+    QProgressBar::chunk { background: #ff5c2a; border-radius: 6px; }
+    QLabel#dropZone {
+        background: #1e1c19;
+        color: #a39e93;
+        border: 1px dashed #3a362f;
+        border-radius: 12px;
+        padding: 18px;
+    }
+    """

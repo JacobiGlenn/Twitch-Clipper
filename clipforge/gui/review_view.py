@@ -1,15 +1,16 @@
-"""Grid of rendered clips, caption edits, and a re-render request."""
+"""Finished clips. One list, one player, caption edits underneath. Nothing is stacked on top of the picture."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -24,26 +25,60 @@ class ReviewView(QWidget):
     """Lists clip JSON files and lets a word be corrected."""
 
     rerender_requested = Signal(str)
+    back = Signal()
+    open_folder = Signal()
 
     def __init__(self) -> None:
         super().__init__()
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        header = QHBoxLayout()
+        self.back_button = QPushButton("Back to progress")
+        self.back_button.setObjectName("textButton")
+        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        title = QLabel("Clips")
+        title.setObjectName("stageTitle")
+        header.addWidget(self.back_button)
+        header.addStretch(1)
+        header.addWidget(title)
+        header.addStretch(1)
+        body = QHBoxLayout()
+        body.setSpacing(16)
         self.list = QListWidget()
+        self.list.setMinimumWidth(220)
+        self.list.setMaximumWidth(280)
+        right = QVBoxLayout()
+        right.setSpacing(10)
         self.player = PreviewPlayer()
+        words_label = QLabel("Caption words")
+        words_label.setObjectName("hint")
         self.words = QTableWidget(0, 3)
         self.words.setHorizontalHeaderLabels(["word", "start", "end"])
-        self.rerender = QPushButton("Re-render captions")
-        self.approve = QPushButton("Approve all")
-        right = QVBoxLayout()
+        self.words.setMaximumHeight(140)
+        actions = QHBoxLayout()
+        actions.setSpacing(12)
+        self.rerender = QPushButton("Re-burn captions")
+        self.rerender.setObjectName("textButton")
+        self.rerender.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.folder_button = QPushButton("Show the folder")
+        self.folder_button.setObjectName("primary")
+        self.folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        actions.addWidget(self.rerender)
+        actions.addStretch(1)
+        actions.addWidget(self.folder_button)
         right.addWidget(self.player)
-        right.addWidget(QLabel("Caption words"))
+        right.addWidget(words_label)
         right.addWidget(self.words)
-        right.addWidget(self.rerender)
-        right.addWidget(self.approve)
-        layout.addWidget(self.list, 1)
-        layout.addLayout(right, 2)
-        self.list.currentTextChanged.connect(self._open)
+        right.addLayout(actions)
+        body.addWidget(self.list)
+        body.addLayout(right, 1)
+        layout.addLayout(header)
+        layout.addLayout(body, 1)
+        self.list.currentItemChanged.connect(self._open_item)
         self.rerender.clicked.connect(self._rerender)
+        self.back_button.clicked.connect(self.back.emit)
+        self.folder_button.clicked.connect(self.open_folder.emit)
         self._current: Path | None = None
 
     def load_folder(self, folder: Path) -> None:
@@ -54,12 +89,20 @@ class ReviewView(QWidget):
         for path in sorted(folder.rglob("*.json")):
             if path.parent.name.startswith("_") or path.name in {"run_summary.json"}:
                 continue
-            self.list.addItem(str(path))
+            item = QListWidgetItem(path.stem)
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            item.setToolTip(path.stem)
+            self.list.addItem(item)
+        if self.list.count():
+            self.list.setCurrentRow(0)
 
-    def _open(self, text: str) -> None:
+    def _open_item(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None = None) -> None:
+        if current is None:
+            return
+        text = current.data(Qt.ItemDataRole.UserRole)
         if not text:
             return
-        path = Path(text)
+        path = Path(str(text))
         self._current = path
         payload = json.loads(path.read_text(encoding="utf-8"))
         words = payload.get("words") or []
@@ -68,6 +111,7 @@ class ReviewView(QWidget):
             self.words.setItem(row, 0, QTableWidgetItem(str(word.get("text", ""))))
             self.words.setItem(row, 1, QTableWidgetItem(f"{word.get('start', 0):.2f}"))
             self.words.setItem(row, 2, QTableWidgetItem(f"{word.get('end', 0):.2f}"))
+        self.words.resizeColumnsToContents()
         mp4 = payload.get("files", {}).get("mp4")
         if mp4:
             self.player.load(mp4)

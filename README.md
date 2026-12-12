@@ -26,13 +26,11 @@ Without that extra, pass a transcript JSON (`--transcript`) or the run stops wit
 
 Put the official Twitch glyph at `assets/brand/twitch_glyph.png` if you want it on the outro. Do not redraw or recolor it. If the file is missing, the card uses a text wordmark.
 
-## Desktop
+## Open the app
 
-```bash
-clipforge gui
-```
+Double-click **ClipForge** on the Desktop. Paste a Twitch link in the box in the middle and press **Continue**. The next screen confirms the video has picture and sound, how many clips to make, and which parts of the video to use. **Make clips** starts the run. **Back** returns to the previous screen, and **Watch progress** returns to the bar while clips are rendering. **Cancel** stops the download and the encode. Clips save to the **Files** folder in your home directory until you press **Change folder**.
 
-The first control is **Choose destination folder**. The drop zone stays off until that folder is set and writable. Then drop a `twitch.tv/videos/<id>` link or a video file, set the streamer login for local files, and press Start.
+`clipforge gui` opens the same window from a terminal.
 
 ## Command line
 

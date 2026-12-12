@@ -1,18 +1,24 @@
-"""Main window. The destination step is the only active control until a folder is chosen."""
+"""Home, confirm, progress, and review. Back always returns to the screen you came from."""
 
 from __future__ import annotations
 
 import shutil
+import time
+import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
+    QFrame,
+    QSizePolicy,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -21,11 +27,14 @@ from PySide6.QtWidgets import (
 from clipforge.core.config import AppConfig
 from clipforge.core.events import ProgressEvent
 from clipforge.core.models import JobOptions, JobRequest
+from clipforge.core.paths import default_files_dir
 from clipforge.core.settings import load_settings, save_settings
+from clipforge.gui.confirm_view import ConfirmView
 from clipforge.gui.drop_zone import DropZone
 from clipforge.gui.job_view import JobView
 from clipforge.gui.options_panel import OptionsPanel
 from clipforge.gui.review_view import ReviewView
+from clipforge.gui.theme import style_sheet
 
 
 class _RunThread(QThread):
@@ -40,6 +49,7 @@ class _RunThread(QThread):
         self.config = config
         self.request = request
         self.pipeline = None
+        self._stop = False
 
     def run(self) -> None:  # noqa: D102
         from clipforge.core.errors import ClipForgeError
@@ -49,6 +59,8 @@ class _RunThread(QThread):
             self.event.emit(progress)
 
         self.pipeline = Pipeline(self.config, on_event=sink)
+        if self._stop:
+            self.pipeline.cancel()
         try:
             summary = self.pipeline.run(self.request)
         except ClipForgeError as exc:
@@ -60,72 +72,219 @@ class _RunThread(QThread):
         self.finished_ok.emit(summary.source)
 
     def cancel(self) -> None:
-        """Ask the pipeline to stop."""
+        """Stop the download and any ffmpeg process, then the pipeline."""
+        from clipforge.core.ffmpeg import kill_running
+        from clipforge.ingest.downloader import request_cancel
+
+        self._stop = True
+        request_cancel()
+        kill_running()
         if self.pipeline is not None:
             self.pipeline.cancel()
 
 
+class _PreviewThread(QThread):
+    """Checks that a link or file has picture and sound. It does not download the VOD."""
+
+    ready = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, config: AppConfig, source: str, is_url: bool) -> None:
+        super().__init__()
+        self.config = config
+        self.source = source
+        self.is_url = is_url
+
+    def run(self) -> None:  # noqa: D102
+        from clipforge.core.errors import ClipForgeError
+
+        try:
+            if self.is_url:
+                self.ready.emit(_preview_url(self.source))
+            else:
+                self.ready.emit(_preview_file(self.source, self.config))
+        except ClipForgeError as exc:
+            self.failed.emit(exc.user_message)
+        except Exception:
+            self.failed.emit("Could not open that. Check the link and try again.")
+
+
+def _preview_url(source: str) -> dict:
+    from clipforge.core.errors import ClipForgeError
+    from clipforge.ingest.downloader import YtDlpDownloader
+    from clipforge.ingest.twitch_meta import metadata_from_info
+    from clipforge.ingest.urlparse import parse_twitch_url
+
+    info = YtDlpDownloader().extract_info(source)
+    meta = metadata_from_info(parse_twitch_url(source), info)
+    formats = info.get("formats") or []
+    if formats:
+        has_video = any(item.get("vcodec") not in (None, "none") for item in formats)
+        has_audio = any(item.get("acodec") not in (None, "none") for item in formats)
+        if not has_video or not has_audio:
+            raise ClipForgeError("That link does not include both picture and sound.")
+    return {
+        "title": meta.title or "Twitch VOD",
+        "streamer": meta.display_name or meta.login,
+        "duration": meta.duration_s,
+        "thumb": _thumb_bytes(info.get("thumbnail")),
+    }
+
+
+def _preview_file(source: str, config: AppConfig) -> dict:
+    from clipforge.ingest.probe import probe_media
+
+    probe = probe_media(Path(source), config)
+    return {"title": Path(source).name, "streamer": "", "duration": probe.duration_s, "thumb": None}
+
+
+def _thumb_bytes(url: object) -> bytes | None:
+    if not isinstance(url, str) or not url.startswith("http"):
+        return None
+    try:
+        with urllib.request.urlopen(url, timeout=8) as response:
+            return response.read()
+    except Exception:
+        return None
+
+
 class MainWindow(QMainWindow):
-    """Destination, drop, options, job progress, and review."""
+    """Paste a link, confirm it, watch the clips render, then review them."""
 
     def __init__(self, config: AppConfig, skip_wizard: bool = False) -> None:
         super().__init__()
         self.config = config
         self.setWindowTitle("ClipForge")
-        self.resize(1100, 760)
+        self.resize(980, 760)
+        self.setMinimumSize(760, 620)
+        self.setStyleSheet(style_sheet())
         self.destination: Path | None = None
-        self.sources: list[str] = []
+        self.file_paths: list[str] = []
         self._thread: _RunThread | None = None
+        self._preview: _PreviewThread | None = None
+        self._preview_token = 0
+        self._started = 0.0
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
+        self._clock = QTimer(self)
+        self._clock.setInterval(1000)
+        self._clock.timeout.connect(self._tick)
         self._build_setup()
+        self._build_confirm()
         self._build_job()
         self.review = ReviewView()
         self.review.rerender_requested.connect(self._rerender_captions)
-        self.stack.addWidget(self.review)
+        self.review.back.connect(lambda: self.stack.setCurrentWidget(self.job_page))
+        self.review.open_folder.connect(self._open_destination)
+        self.review_page = self._scroll(self.review)
+        self.stack.addWidget(self.review_page)
         if not skip_wizard:
             settings = load_settings(config)
-            if settings.destination:
-                self.set_destination(Path(settings.destination))
+            self.set_destination(Path(settings.destination) if settings.destination else default_files_dir())
+
+    def _scroll(self, inner: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(inner)
+        return scroll
 
     def _build_setup(self) -> None:
         page = QWidget()
-        layout = QVBoxLayout(page)
-        self.choose = QPushButton("Choose destination folder")
-        self.choose.setObjectName("chooseDestination")
-        self.path_chip = QLabel("No destination")
-        self.path_chip.setObjectName("destinationChip")
-        self.space_label = QLabel("")
-        self.drop = DropZone()
-        self.options = OptionsPanel(self.config)
-        self.start = QPushButton("Start")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(32, 24, 32, 24)
+        outer.addStretch(2)
+        column = QWidget()
+        column.setMaximumWidth(560)
+        col = QVBoxLayout(column)
+        col.setSpacing(12)
+        col.setContentsMargins(0, 0, 0, 0)
+        hero = QLabel("Paste a Twitch link")
+        hero.setObjectName("hero")
+        hint = QLabel("ClipForge finds the moments, adds captions, and saves a vertical clip for each platform. Nothing is posted.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        self.link_input = QLineEdit()
+        self.link_input.setObjectName("linkInput")
+        self.link_input.setPlaceholderText("https://www.twitch.tv/videos/123456789")
+        self.link_input.setClearButtonEnabled(True)
+        self.start = QPushButton("Continue")
+        self.start.setObjectName("primary")
+        self.start.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start.setEnabled(False)
-        layout.addWidget(self.choose)
-        layout.addWidget(self.path_chip)
-        layout.addWidget(self.space_label)
-        layout.addWidget(self.drop)
-        layout.addWidget(self.options)
-        layout.addWidget(self.start)
+        self.watch = QPushButton("Watch progress")
+        self.watch.setObjectName("textButton")
+        self.watch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.watch.hide()
+        self.path_chip = QLabel("Saves to Files")
+        self.path_chip.setObjectName("destinationChip")
+        self.path_chip.setMinimumWidth(280)
+        self.path_chip.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._path_full = "Saves to Files"
+        self.space_label = QLabel("")
+        self.space_label.setObjectName("spaceLabel")
+        dest_row = QHBoxLayout()
+        self.choose = QPushButton("Change folder")
+        self.choose.setObjectName("chooseDestination")
+        self.choose.setCursor(Qt.CursorShape.PointingHandCursor)
+        dest_row.addWidget(self.path_chip, 1)
+        dest_row.addWidget(self.choose)
+        self.file_button = QPushButton("Or choose a video file")
+        self.file_button.setObjectName("textButton")
+        self.file_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.drop = DropZone()
+        self.more = QPushButton("More options")
+        self.more.setObjectName("textButton")
+        self.more.setCheckable(True)
+        self.more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.options = OptionsPanel(self.config)
+        self.options.hide()
+        col.addWidget(hero)
+        col.addWidget(hint)
+        col.addSpacing(8)
+        col.addWidget(self.link_input)
+        col.addWidget(self.start)
+        col.addWidget(self.watch)
+        col.addLayout(dest_row)
+        col.addWidget(self.space_label)
+        col.addWidget(self.file_button)
+        col.addWidget(self.drop)
+        col.addWidget(self.more)
+        col.addWidget(self.options)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(column, 1)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(3)
         self.choose.clicked.connect(self._pick_destination)
+        self.file_button.clicked.connect(self._pick_file)
+        self.link_input.returnPressed.connect(self._continue)
+        self.link_input.textChanged.connect(lambda _text: self._refresh_start())
         self.drop.urls_dropped.connect(self._take_urls)
         self.drop.files_dropped.connect(self._take_files)
-        self.start.clicked.connect(self._start)
-        self.stack.addWidget(page)
+        self.more.toggled.connect(self.options.setVisible)
+        self.start.clicked.connect(self._continue)
+        self.watch.clicked.connect(self._show_progress)
+        self.home_page = self._scroll(page)
+        self.stack.addWidget(self.home_page)
+
+    def _build_confirm(self) -> None:
+        self.confirm = ConfirmView()
+        self.confirm.back.connect(self._back_home)
+        self.confirm.confirmed.connect(self._begin)
+        self.confirm_page = self.confirm
+        self.stack.addWidget(self.confirm_page)
 
     def _build_job(self) -> None:
         self.job_view = JobView()
         self.job_view.cancel_button.clicked.connect(self._cancel)
-        self.open_folder = QPushButton("Open destination")
-        self.open_review = QPushButton("Review")
-        box = QWidget()
-        layout = QVBoxLayout(box)
-        layout.addWidget(self.job_view)
-        row = QHBoxLayout()
-        row.addWidget(self.open_folder)
-        row.addWidget(self.open_review)
-        layout.addLayout(row)
-        self.open_review.clicked.connect(lambda: self.stack.setCurrentWidget(self.review))
-        self.stack.addWidget(box)
+        self.job_view.back.connect(self._back_home)
+        self.job_view.open_folder.connect(self._open_destination)
+        self.job_view.open_review.connect(self._show_review)
+        self.job_page = self._scroll(self.job_view)
+        self.stack.addWidget(self.job_page)
 
     def set_destination(self, path: Path) -> None:
         """Mark the folder, show free space, and enable the drop zone."""
@@ -139,57 +298,179 @@ class MainWindow(QMainWindow):
             return
         self.destination = path
         free = shutil.disk_usage(path).free
-        self.path_chip.setText(str(path))
-        self.space_label.setText(f"Free space: {free // 1_000_000} MB")
+        self._path_full = "Saves to Files" if path == default_files_dir() else f"Saves to {path}"
+        self.path_chip.setToolTip(str(path))
+        self._fit_path()
+        self.space_label.setText(f"{free // 1_000_000_000} GB free")
         self.drop.set_ready(True)
-        self.start.setEnabled(True)
+        self._refresh_start()
         settings = load_settings(self.config)
         settings.destination = str(path)
         save_settings(self.config, settings)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_path()
+
+    def _fit_path(self) -> None:
+        width = max(80, self.path_chip.width() - 8)
+        self.path_chip.setText(self.path_chip.fontMetrics().elidedText(self._path_full, Qt.TextElideMode.ElideMiddle, width))
 
     def _pick_destination(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Choose destination folder")
         if chosen:
             self.set_destination(Path(chosen))
 
+    def _refresh_start(self) -> None:
+        ready = self.destination is not None and bool(self.link_input.text().strip() or self.file_paths)
+        self.start.setEnabled(ready)
+
+    def _pick_file(self) -> None:
+        chosen, _filter = QFileDialog.getOpenFileName(
+            self,
+            "Choose a video",
+            str(Path.home()),
+            "Video (*.mp4 *.mkv *.mov *.webm *.ts *.flv)",
+        )
+        if chosen:
+            self._take_files([chosen])
+
     def _take_urls(self, urls: list[str]) -> None:
-        self.sources = urls
-        self.drop.setText(urls[0])
+        if urls:
+            self.link_input.setText(urls[0])
+            self.file_paths = []
 
     def _take_files(self, files: list[str]) -> None:
-        self.sources = files
-        self.drop.setText("\n".join(files))
+        self.file_paths = files
+        if files:
+            self.link_input.setText(files[0])
+        self._refresh_start()
 
-    def _start(self) -> None:
-        if self.destination is None or not self.sources:
-            QMessageBox.information(self, "ClipForge", "Choose a destination and a source first.")
+    def _source(self) -> tuple[str, bool] | None:
+        text = self.link_input.text().strip()
+        if self.destination is None or not (text or self.file_paths):
+            QMessageBox.information(self, "ClipForge", "Paste a Twitch link first.")
+            return None
+        if text.startswith("http://") or text.startswith("https://"):
+            return text, True
+        if text:
+            return text, False
+        return self.file_paths[0], False
+
+    def _open_destination(self) -> None:
+        if self.destination is None:
             return
-        url = self.sources[0] if self.sources[0].startswith("http") else None
-        files = [] if url else self.sources
+        import subprocess
+
+        subprocess.run(["open", str(self.destination)], check=False)
+
+    def _back_home(self) -> None:
+        self._preview_token += 1
+        self.stack.setCurrentWidget(self.home_page)
+
+    def _show_progress(self) -> None:
+        self.stack.setCurrentWidget(self.job_page)
+
+    def _show_review(self) -> None:
+        if self.destination is not None:
+            self.review.load_folder(self.destination)
+        self.stack.setCurrentWidget(self.review_page)
+
+    def _continue(self) -> None:
+        found = self._source()
+        if found is None:
+            return
+        source, is_url = found
+        self._preview_token += 1
+        token = self._preview_token
+        self.confirm.show_loading(source)
+        self.stack.setCurrentWidget(self.confirm_page)
+        self._preview = _PreviewThread(self.config, source, is_url)
+        self._preview.ready.connect(lambda info, token=token: self._preview_ready(token, info))
+        self._preview.failed.connect(lambda message, token=token: self._preview_failed(token, message))
+        self._preview.start()
+
+    def _preview_ready(self, token: int, info: object) -> None:
+        if token != self._preview_token or not isinstance(info, dict):
+            return
+        self.confirm.show_ready(info)
+
+    def _preview_failed(self, token: int, message: str) -> None:
+        if token != self._preview_token:
+            return
+        self.confirm.show_error(message)
+
+    def _begin(self) -> None:
+        found = self._source()
+        if found is None:
+            return
+        source, is_url = found
+        game = self.confirm.game_value()
         options = JobOptions(
-            mode=self.options.mode.currentText(),  # type: ignore[arg-type]
+            mode=self.options.mode_value(),  # type: ignore[arg-type]
             platforms=self.options.selected_platforms(),
-            min_length_s=self.options.min_length.value(),
-            max_length_s=self.options.max_length.value(),
-            max_clips=self.options.max_clips.value() or None,
+            min_length_s=self._length_override(self.options.min_length.value(), self.config.selection.clip_min_s, game),
+            max_length_s=self._length_override(self.options.max_length.value(), self.config.selection.clip_max_s, game),
+            game=game,
+            max_clips=self.confirm.clip_limit(),
             sensitivity=self.options.sensitivity.value(),
             caption_style=self.options.caption_style.currentText(),
             outro_enabled=self.options.outro.isChecked(),
             outro_duration_s=self.options.outro_seconds.value(),
-            llm_provider=self.options.llm.currentText(),  # type: ignore[arg-type]
+            llm_provider=self.options.llm_value(),  # type: ignore[arg-type]
             streamer_login=self.options.streamer.text().strip() or None,
+            focus_windows=self.confirm.windows(),
         )
-        request = JobRequest(destination=str(self.destination), url=url, files=files, options=options)
+        if is_url:
+            request = JobRequest(destination=str(self.destination), url=source, files=[], options=options)
+        else:
+            request = JobRequest(destination=str(self.destination), url=None, files=[source], options=options)
+        self.job_view.reset()
+        self._started = time.monotonic()
+        self._clock.start()
+        self.watch.show()
+        self.stack.setCurrentWidget(self.job_page)
         self._thread = _RunThread(self.config, request)
         self._thread.event.connect(self.job_view.add_event)
-        self._thread.failed.connect(lambda message: QMessageBox.warning(self, "ClipForge", message))
+        self._thread.failed.connect(self._failed)
         self._thread.finished_ok.connect(self._done)
-        self.stack.setCurrentWidget(self.job_view.parentWidget())
         self._thread.start()
 
+    def _length_override(self, value: float, default: float, game: str) -> float | None:
+        """Leave the game profile in charge until the length box is actually changed."""
+        if game != "general" and abs(value - default) < 0.05:
+            return None
+        return value
+
+    def _tick(self) -> None:
+        elapsed = time.monotonic() - self._started
+        eta = None
+        if self.job_view.overall > 0.05:
+            eta = elapsed * (1 - self.job_view.overall) / self.job_view.overall
+        self.job_view.set_elapsed(elapsed, eta)
+
     def _cancel(self) -> None:
+        self.job_view.stage.setText("Stopping")
+        self.job_view.cancel_button.setEnabled(False)
         if self._thread is not None:
             self._thread.cancel()
+            return
+        from clipforge.core.ffmpeg import kill_running
+        from clipforge.ingest.downloader import request_cancel
+
+        request_cancel()
+        kill_running()
+
+    def _failed(self, message: str) -> None:
+        self._clock.stop()
+        if message == "Cancelled.":
+            self.job_view.stage.setText("Cancelled")
+            self.job_view.detail.setText("Nothing else will be made.")
+            self.stack.setCurrentWidget(self.home_page)
+            return
+        self.job_view.stage.setText("Stopped")
+        self.job_view.detail.setText(message)
+        QMessageBox.warning(self, "ClipForge", message)
 
     def _rerender_captions(self, metadata_path: str) -> None:
         """Burn the edited words into the selected clip again."""
@@ -206,11 +487,20 @@ class MainWindow(QMainWindow):
             rerender_words(self.config, path, words)
         except ClipForgeError as exc:
             QMessageBox.warning(self, "ClipForge", exc.user_message)
+        else:
+            self.job_view.detail.setText("Captions were burned again.")
 
     def _done(self, _source: str) -> None:
+        self._clock.stop()
+        elapsed = time.monotonic() - self._started
+        self.job_view.overall = 1.0
+        self.job_view.bar.setValue(1000)
+        self.job_view.stage.setText("Done")
+        self.job_view.detail.setText("The clips are in the folder.")
+        self.job_view.set_elapsed(elapsed, None)
+        self.job_view.cancel_button.setEnabled(False)
         if self.destination is not None:
             self.review.load_folder(self.destination)
-        self.stack.setCurrentWidget(self.review)
 
 
 def launch(config: AppConfig | None = None) -> None:
@@ -222,6 +512,7 @@ def launch(config: AppConfig | None = None) -> None:
     from clipforge.core.config import load_config
 
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setStyleSheet(style_sheet())
     window = MainWindow(config or load_config())
     window.show()
     app.exec()

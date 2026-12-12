@@ -11,6 +11,7 @@ Defaults chosen so the build could proceed. Change them in `config/` rather than
 - An empty `platforms` list on a job means every platform in `config/presets/`.
 - The shared edit uses the strictest minimum and strictest maximum among enabled platforms, so one moment that fits all three is long enough for all three. A platform whose own maximum is lower gets a trimmed variant. A platform whose minimum still cannot be met is skipped and named in the report.
 - Clip length options default to the selection range in `default.yaml` (20–60 s). The outro is appended after that and is not part of the length check.
+- The window saves clips to `~/Files` until the user presses Change folder. A saved destination wins over that default.
 - User settings live in `~/.clipforge/settings.json`. `CLIPFORGE_HOME` overrides that directory so tests do not write into the real home folder. Per-destination jobs live in `<destination>/.clipforge/jobs.sqlite`. Streamer profiles are read from `./profiles/<login>.json` and the user profiles directory.
 - Time series are stored as one JSON `SignalBundle` under `_work/`, not Parquet.
 - Caption events stay on screen across gaps shorter than `captions.hold_gap_s`, so a frame in the middle of a phrase still shows the line.
@@ -25,7 +26,7 @@ Defaults chosen so the build could proceed. Change them in `config/` rather than
 - Username baseline uses `username_y = canvas_height - safe_bottom - username_gap_px` for that platform.
 - Bundled captions use **Lato** (OFL). The Twitch glyph is not bundled.
 - Smart skim on a local file analyzes the file in place. Section download applies to URLs. If section download fails, the run falls back to a full download and says so.
-- Pass A prefers `Audio_Only`, then worst audio. Pass B uses yt-dlp `best` unless the config format string changes.
+- Fast mode downloads audio first, finds moments, then downloads picture and sound only for those ranges. Valorant (`--game valorant`, and the window default) scores impulsive gunfire above steady talking and keeps clips about 8–28 seconds, with a short lead and a few seconds after the fight for the reaction. The AI judge stays off unless a provider is chosen. It needs no API key.
 - Cookies are an optional Netscape cookie file for content the signed-in account can already watch. They are never logged.
 - Sub-only, private, and missing VODs raise `VodUnavailableError` with a short message. The GUI shows that message and writes the traceback to the log file only.
 - Multiple local files in one job run one after another, each in its own output folder.

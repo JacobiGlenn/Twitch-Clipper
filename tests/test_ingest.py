@@ -59,6 +59,16 @@ def test_chat_json_and_text(tmp_path: Path) -> None:
     assert plain.messages[0].text == "hello"
 
 
+def test_url_formats_request_picture_and_sound(app_config) -> None:
+    assert "+ba" in app_config.tools.ytdlp_format_full
+    assert "+ba" in app_config.tools.ytdlp_format_skim_video
+
+
+def test_mp4_merge_failure_is_not_a_raw_ffmpeg_dump() -> None:
+    error = classify_download_error("ERROR: Postprocessing: ffmpeg exited with merge to mp4")
+    assert "picture and sound" in error.user_message
+
+
 def test_sub_only_is_a_clear_error() -> None:
     error = classify_download_error("unauthorized_entitlements")
     assert isinstance(error, VodUnavailableError)

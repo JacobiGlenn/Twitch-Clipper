@@ -16,11 +16,12 @@ tools:
   ffmpeg: null
   ffprobe: null
   twitch_downloader: null
-  ytdlp_format_full: "best"
-  ytdlp_format_skim_video: "160p/worst"
-  ytdlp_format_skim_audio: "Audio_Only/worstaudio/worst"
+  ytdlp_format_full: "bv*+ba/b"
+  ytdlp_format_skim_video: "bv*[height<=720]+ba/b/bv*+ba/b"
+  ytdlp_format_skim_audio: "ba/b"
   section_pad_s: 12
   section_merge_gap_s: 1
+  section_render_pad_s: 2
   bitrate_fallback_bps: 6000000
 
 twitch:
@@ -65,6 +66,7 @@ signals:
     transcript_rate: 0.3
     visual_motion: 0.45
     visual_cut: 0.2
+    audio_burst: 0
   combo_bonus: 1.6
   combo_window_s: 3
   family_z_threshold: 1.4
@@ -104,6 +106,9 @@ selection:
   needs_context_s: 60
   loading_audio_z_max: 0.5
   loading_speech_max: 0.05
+  transcript_pad_s: 12
+  max_transcript_spans: 16
+  favor_fights: false
 
 scoring:
   weights:
@@ -250,6 +255,36 @@ whisper:
   vad_filter: true
   language: en
 
+games:
+  valorant:
+    label: Valorant
+    favor_fights: true
+    clip_min_s: 8
+    clip_max_s: 28
+    lead_s: 2
+    lead_min_s: 1
+    lead_max_s: 4
+    payoff_tail_s: 4
+    payoff_min_s: 2
+    payoff_max_s: 6
+    min_speech_fraction: 0
+    transcript_pad_s: 8
+    max_transcript_spans: 12
+    platform_min_s: 8
+    platform_max_s: 35
+    hook_fallback: "What A Fight"
+    weights:
+      audio_loudness: 0.35
+      audio_onset: 0.5
+      audio_shout: 0.9
+      audio_burst: 1.8
+      chat_rate: 0.7
+      chat_burst: 1.1
+      transcript_excitement: 0.2
+      transcript_rate: 0.05
+      visual_motion: 0.9
+      visual_cut: 0.15
+
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]
   hype_emotes: ["POG", "POGGERS", "PogChamp", "LETSGO", "HYPERS"]
@@ -257,11 +292,11 @@ lexicon:
   laughter_tokens: ["haha", "hahaha", "lol", "lmao"]
   exclamation_tokens: ["wow", "oh", "no", "yes"]
   rage_tokens: ["kidding", "furious", "rage"]
-  clutch_tokens: ["clutch", "insane"]
+  clutch_tokens: ["clutch", "insane", "ace", "one tap", "onetap", "1v3", "1v4", "1v5"]
+  fail_tokens: ["fail", "oops", "died", "whiff", "whiffed", "thrown"]
   wholesome_tokens: ["love", "proud", "wholesome"]
   story_tokens: ["because", "story"]
   drama_tokens: ["drama", "controversy"]
   educational_tokens: ["because", "reason", "explain"]
   chat_tokens: ["chat", "guys"]
-  shock_tokens: ["what", "unreal"]
-  fail_tokens: ["fail", "oops", "died"]
+  shock_tokens: ["what", "unreal", "bro"]

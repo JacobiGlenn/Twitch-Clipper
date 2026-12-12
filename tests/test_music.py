@@ -205,6 +205,41 @@ def test_gui_music_controls_start_off(app_config) -> None:
     assert window.review.music.enabled.isChecked() is False
     window.options.music.enabled.setChecked(True)
     assert window.options.music.music_level.isEnabled() is True
+    assert window.options.music.music_value.text().endswith("%")
+    assert "Ducking" in window.options.music.ducking.text()
+    assert window.options.music.verify.isEnabled() is True
+    window.options.music.enabled.setChecked(False)
+    assert window.options.music.verify.isEnabled() is False
+
+
+def test_music_panel_track_credit_and_job_states() -> None:
+    from clipforge.audio.licenses import LicenseCheck
+    from clipforge.gui.music_panel import MusicPanel
+
+    _app = QApplication.instance() or QApplication([])
+    panel = MusicPanel()
+    panel.show()
+    panel.enabled.setChecked(True)
+    assert panel.tracks.count() >= 1 or panel.empty.isVisible()
+    if panel.tracks.count():
+        panel.tracks.setCurrentRow(0)
+        assert "License:" in panel.license.text()
+        assert panel.credit.text()
+    panel.apply_verify_result(
+        [
+            LicenseCheck("incompetech", True, ()),
+            LicenseCheck("wikimedia_cc0", True, ()),
+        ]
+    )
+    assert panel.state() == "ready"
+    assert "match" in panel.status.text()
+    panel.apply_verify_result([LicenseCheck("incompetech", False, ("missing",))])
+    assert panel.state() == "error"
+    assert panel.error.isVisible()
+    panel.apply_download_result([])
+    assert panel.state() == "error"
+    panel.apply_job_error("Music setup failed. Check the network and try again.")
+    assert "try again" in panel.status.text().lower() or "failed" in panel.chip.text().lower()
 
 
 def test_mixed_clip_passes_loudness_validation(tmp_path, app_config) -> None:

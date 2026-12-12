@@ -7,8 +7,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
-from typer.testing import CliRunner
 
 from clipforge.cli import app
 from clipforge.core.models import ClipMetadata
@@ -17,7 +18,12 @@ from clipforge.feedback.models import ClipFeedback, ClipSnapshot
 from clipforge.feedback.report import build_report, format_report
 from clipforge.feedback.snapshot import clip_key, snapshot_from_clip
 from clipforge.feedback.store import FeedbackStore, feedback_dir, utc_now
+from clipforge.gui.about_dialog import AboutDialog
+from clipforge.gui.feedback_panel import FeedbackPanel
+from clipforge.gui.feedback_review import FeedbackReviewView
 from clipforge.gui.main_window import MainWindow
+from clipforge.gui.tokens import load_tokens
+from typer.testing import CliRunner
 
 
 @pytest.fixture(autouse=True)
@@ -150,7 +156,7 @@ def test_review_prompt_after_interval(app_config, tmp_path) -> None:
     assert store.due_for_review() is True
 
 
-def test_editor_saves_stars_immediately(app_config, tmp_path) -> None:
+def test_editor_saves_stars_on_submit(app_config, tmp_path) -> None:
     _app = QApplication.instance() or QApplication([])
     window = MainWindow(app_config, skip_wizard=True)
     run = tmp_path / "run"
@@ -162,10 +168,15 @@ def test_editor_saves_stars_immediately(app_config, tmp_path) -> None:
     clip_json = platform / "clip.json"
     clip_json.write_text(json.dumps(payload), encoding="utf-8")
     window.review.load_folder(run)
+    assert window.review.feedback.state() == "filled"
+    assert window.review.feedback.submit.isEnabled() is False
     window.review.feedback.stars[3].click()
     window.review.feedback.tag_buttons["great moment"].click()
     window.review.feedback.notes.setText("keep this one")
-    window.review.feedback.notes.editingFinished.emit()
+    assert window.review.feedback.submit.isEnabled() is True
+    window.review.feedback.submit.click()
+    assert window.review.feedback.state() == "submitted"
+    assert "Thanks" in window.review.feedback.thanks.title.text()
     store = FeedbackStore(app_config)
     records = store.load_all()
     assert records
@@ -177,7 +188,90 @@ def test_editor_saves_stars_immediately(app_config, tmp_path) -> None:
     window.review_ratings.click()
     assert window.stack.currentWidget() is window.feedback_review_page
     assert "Average rating" in window.feedback_review.body.toPlainText()
-    window.feedback_review.back_button.click()
+    assert window.feedback_review.state() == "filled"
+    window.feedback_review.done.click()
     assert window.stack.currentWidget() is window.home_page
     window.feedback_prompt.setVisible(True)
     assert window.feedback_prompt.text().startswith("Time to review")
+
+
+def test_rating_panel_states_and_keyboard(app_config, tmp_path) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = FeedbackPanel(app_config)
+    panel.show()
+    app.processEvents()
+    assert panel.state() == "empty"
+    assert panel.submit.isEnabled() is False
+    clip = tmp_path / "clip.json"
+    clip.write_text("{}", encoding="utf-8")
+    panel.load_clip(_metadata(), clip)
+    assert panel.state() == "filled"
+    panel.submit_rating()
+    assert panel.state() == "error"
+    assert panel.error.isVisible()
+    tokens = load_tokens()
+    for star in panel.stars:
+        assert star.width() >= tokens.hit.min_px or star.minimumWidth() >= tokens.hit.min_px
+        assert star.accessibleName()
+    panel.stars[0].setFocus()
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_4, Qt.KeyboardModifier.NoModifier)
+    panel.eventFilter(panel.stars[0], event)
+    assert panel.current_rating() == 4
+    right = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    panel.rating.keyPressEvent(right)
+    assert panel.current_rating() == 5
+    panel.rating.set_value(2)
+    home = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Home, Qt.KeyboardModifier.NoModifier)
+    panel.rating.keyPressEvent(home)
+    assert panel.current_rating() == 1
+    end = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_End, Qt.KeyboardModifier.NoModifier)
+    panel.rating.keyPressEvent(end)
+    assert panel.current_rating() == 5
+
+    def boom(_record):
+        raise OSError("disk full")
+
+    panel.store.save = boom  # type: ignore[method-assign]
+    panel.submit.click()
+    assert panel.state() == "error"
+    assert "could not be saved" in panel.error.text()
+    assert panel.retry.isVisible()
+
+
+def test_review_empty_reminder_and_error(app_config, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    view = FeedbackReviewView(app_config)
+    view.show()
+    app.processEvents()
+    view.refresh()
+    assert view.state() == "empty"
+    assert view.empty.title.text() == "No ratings in this window yet"
+    store = FeedbackStore(app_config)
+    clip = Path("/tmp/clipforge-review.json")
+    record = _record(app_config, clip, 4, ["great moment"], "ok")
+    store.save(record)
+    old = (datetime.now(timezone.utc) - timedelta(days=15)).replace(microsecond=0).isoformat()
+    store.mark_reviewed(old)
+    view.refresh()
+    assert view.state() == "filled"
+    assert view.reminder.isVisible()
+    assert "Time to review" in view.reminder.text()
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr("clipforge.gui.feedback_review.build_report", boom)
+    view.refresh()
+    assert view.state() == "error"
+    assert view.retry.isVisible()
+
+
+def test_about_dialog_names_author_and_version() -> None:
+    _app = QApplication.instance() or QApplication([])
+    dialog = AboutDialog()
+    assert dialog.author.text() == "Jacobi Glenn"
+    assert dialog.handle.text() == "@JacobiGlenn"
+    assert dialog.version.text()
+    assert dialog.close_button.text() == "Close"
+    dialog.close_button.click()
+    assert dialog.result() == dialog.DialogCode.Accepted

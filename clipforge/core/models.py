@@ -283,12 +283,51 @@ class EDL(BaseModel):
         return sum(max(0.0, seg.src_end - seg.src_start) for seg in self.segments)
 
 
+class TextPlacement(BaseModel):
+    """Caption or hook position on the 1080×1920 canvas.
+
+    y_fraction and x_fraction are the anchor as a share of canvas height and width.
+    scale multiplies the style font size.
+    """
+
+    y_fraction: float = Field(ge=0.0, le=1.0)
+    scale: float = Field(default=1.0, gt=0.0)
+    x_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class ClipEdit(BaseModel):
+    """Per-clip editor overrides. The renderer reads this from clip JSON."""
+
+    caption: TextPlacement | None = None
+    hook: TextPlacement | None = None
+    hook_title: str | None = None
+    zoom: float = 1.0
+    pan_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
+    layout: LayoutName | None = None
+    trim_start_s: float | None = None
+    trim_end_s: float | None = None
+    cut_word_indices: list[int] = Field(default_factory=list)
+    platforms: list[str] = Field(default_factory=list)
+
+    @field_validator("hook_title")
+    @classmethod
+    def _hook_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        words = value.split()
+        if len(words) != 3:
+            raise ValueError("hook_title must be exactly three words")
+        return " ".join(words)
+
+
 class LayoutPlan(BaseModel):
     """How one clip is reframed."""
 
     layout: LayoutName
     facecam: FaceRect | None = None
     pan_x: int = 0
+    pan_fraction: float = 0.5
+    zoom: float = 1.0
     upscale: float = 1
     low_source_quality: bool = False
     warnings: list[str] = Field(default_factory=list)
@@ -343,6 +382,7 @@ class ClipMetadata(BaseModel):
     confidence: str = "heuristic"
     words: list[WordToken] = Field(default_factory=list)
     files: dict[str, str] = Field(default_factory=dict)
+    edit: ClipEdit | None = None
 
 
 class StageRecord(BaseModel):

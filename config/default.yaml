@@ -168,13 +168,39 @@ captions:
   max_words_per_chunk: 5
   max_chars_per_line: 32
   y_fraction: 0.60
+  x_fraction: 0.50
+  scale: 1.0
   hold_gap_s: 0.5
 
 hook:
   words: 3
   fallback: "Watch This Moment"
   pop_in_s: 0.2
+  y_fraction: 0.16
+  x_fraction: 0.50
+  scale: 1.0
   stopwords: ["the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "is", "it", "that", "this", "i", "you", "we"]
+
+editor:
+  zoom_min: 0.55
+  zoom_max: 1.80
+  zoom_default: 1.0
+  pan_default: 0.50
+  caption_scale_min: 0.60
+  caption_scale_max: 1.80
+  preview_width: 270
+  preview_height: 480
+  timeline_height: 88
+  handle_hit_px: 12
+  min_trim_s: 1.0
+  word_cut_pad_s: 0.02
+  window_width: 1180
+  window_height: 820
+  window_min_width: 960
+  window_min_height: 680
+  scale_handle_px: 14
+  word_min_px: 8
+  playhead_width_px: 2
 
 sensitive:
   mask_token: "****"

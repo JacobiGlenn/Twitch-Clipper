@@ -1,6 +1,6 @@
 [project]
 name = "clipforge"
-version = "2.5.1"
+version = "2.6.0"
 description = "Turn long stream footage into ready-to-post vertical clips. Local only."
 readme = "README.md"
 requires-python = ">=3.11"

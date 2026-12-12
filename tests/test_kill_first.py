@@ -160,3 +160,71 @@ def test_hud_reading_counts_rising_skulls() -> None:
     reading = HudReading(12.0, 3, 2, 4)
     assert reading.kill_count == 3
     assert reading.peak_skulls >= 2
+
+
+def test_subtitles_off_skips_the_visible_caption_check(tmp_path, app_config) -> None:
+    from clipforge.core.ffmpeg import run_ffmpeg
+    from clipforge.render.validate import validate_output
+
+    dest = tmp_path / "hook-only.mp4"
+    run_ffmpeg(
+        app_config,
+        [
+            "-f", "lavfi", "-i", "color=c=0x202020:s=1080x1920:r=30:d=4",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-shortest", str(dest),
+        ],
+    )
+    preset = next(iter(app_config.platforms.values()))
+    off = validate_output(dest, app_config, preset, body_s=4, outro_s=0, skip_captions=True)
+    on = validate_output(dest, app_config, preset, body_s=4, outro_s=0, skip_captions=False)
+    assert not any("caption" in item for item in off)
+    assert any("caption" in item for item in on)
+
+
+def test_audio_only_output_is_reported_as_missing_video(tmp_path, app_config) -> None:
+    from clipforge.core.ffmpeg import run_ffmpeg
+    from clipforge.render.validate import validate_output
+
+    dest = tmp_path / "sound-only.mp4"
+    run_ffmpeg(
+        app_config,
+        ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-c:a", "aac", str(dest)],
+    )
+    preset = next(iter(app_config.platforms.values()))
+    problems = validate_output(dest, app_config, preset, body_s=2, outro_s=0, skip_captions=True)
+    assert problems == [f"{dest.name}: no video stream"]
+
+
+def _meta(clip_id: int, start: float, path: Path) -> ClipMetadata:
+    from clipforge.core.models import ClipMetadata as Meta
+
+    return Meta(
+        clip_id=clip_id,
+        platform="shared",
+        streamer="fixturecaster",
+        source_start="0",
+        source_end="1",
+        source_start_s=start,
+        source_end_s=start + 10,
+        clip_length_s=10,
+        outro_length_s=0,
+        virality_score=1,
+        reasons=[],
+        biggest_retention_risk="",
+        primary_category="clutch_skill",
+        categories=["clutch_skill"],
+        platform_fit={},
+        hook_title="Watch This",
+        layout="blur_fill",
+        files={"mp4": str(path)},
+    )
+
+
+def test_missing_finished_file_does_not_count_as_a_kept_clip(tmp_path, app_config) -> None:
+    gone = tmp_path / "gone.mp4"
+    kept = tmp_path / "kept.mp4"
+    kept.write_bytes(b"clip")
+    pipeline = Pipeline(app_config)
+    assert pipeline._finished_clip_count([_meta(1, 10, gone), _meta(2, 40, kept)]) == 1

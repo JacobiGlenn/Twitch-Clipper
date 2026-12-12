@@ -88,6 +88,7 @@ class Pipeline:
         self._preset_hud = 0.0
         self._hud_already = False
         self._render_retried = False
+        self._render_lock = threading.Lock()
         self._watch_names: list[str] = []
         self._spans: list[tuple[float, float, float]] = []
         self._transcript_cache: Path | None = None
@@ -379,7 +380,7 @@ class Pipeline:
                         warnings.append("One clip failed and the rest kept going.")
                         log_event(logger(), "clip_failed", error=type(exc).__name__)
         tried = {(round(task["candidate"].start, 1), round(task["candidate"].end, 1)) for task in tasks}
-        while len({(round(item.source_start_s, 1), round(item.source_end_s, 1)) for item in rendered}) < want and not options.test_one:
+        while self._finished_clip_count(rendered) < want and not options.test_one:
             nxt = None
             for candidate in sorted(
                 review,
@@ -1002,24 +1003,25 @@ class Pipeline:
                 clip_length_s=edl.duration_s,
                 captions_enabled=request.options.captions_enabled,
             )
-            self._platform_counts[platform] = self._platform_counts.get(platform, 0) + 1
-            paths = write_clip_files(
-                folder,
-                candidate,
-                platform,
-                cfg,
-                metadata,
-                "",
-                destination=self._clip_destination(request, meta, platform),
-                streamer=meta.display_name or meta.login,
-                vod_id=meta.vod_id or "vod",
-                index=self._platform_counts[platform],
-            )
+            with self._render_lock:
+                self._platform_counts[platform] = self._platform_counts.get(platform, 0) + 1
+                paths = write_clip_files(
+                    folder,
+                    candidate,
+                    platform,
+                    cfg,
+                    metadata,
+                    "",
+                    destination=self._clip_destination(request, meta, platform),
+                    streamer=meta.display_name or meta.login,
+                    vod_id=meta.vod_id or "vod",
+                    index=self._platform_counts[platform],
+                )
             write_srt(chunks, paths["srt"])
             write_ass(chunks, paths["srt"].with_suffix(".ass"), style, preset, cfg, candidate.judgement.hook_title)
             work = run_dir / "_work"
             work.mkdir(parents=True, exist_ok=True)
-            body = work / f"{paths['mp4'].stem}_body.mp4"
+            body = work / f"clip_{candidate.clip_id}_{round(candidate.start * 10)}_{platform}_body.mp4"
             reused = self._reuse_clip(request, meta, shown, platform, edl, paths)
             if reused:
                 thumb = self._thumb_path(run_dir, paths["mp4"])
@@ -1091,9 +1093,14 @@ class Pipeline:
             if problems:
                 text = "; ".join(problems)
                 fast = (not cfg.encode.measure_loudness) or cfg.encode.concat_copy
-                fixable = any(token in text for token in ("loudness", "duration", "drift", "fps"))
-                if fast and fixable and not self._render_retried:
-                    self._render_retried = True
+                fixable = any(token in text for token in ("loudness", "duration", "drift", "fps", "no video stream"))
+                if "no video stream" in text and not task.get("_video_retried"):
+                    task["_video_retried"] = True
+                    paths["mp4"].unlink(missing_ok=True)
+                    log_event(logger(), "render_retry")
+                    return self._render_one(task, request, meta, cfg, encoder, platforms, outro_s, run_dir)
+                if fast and fixable and not task.get("_render_retried"):
+                    task["_render_retried"] = True
                     cfg.encode.measure_loudness = True
                     cfg.encode.concat_copy = False
                     log_event(logger(), "render_retry")
@@ -1197,6 +1204,15 @@ class Pipeline:
         except Exception as exc:
             warnings.append("One clip failed and the rest kept going.")
             log_event(logger(), "clip_failed", error=type(exc).__name__)
+
+    def _finished_clip_count(self, rendered: list[ClipMetadata]) -> int:
+        """Count clips whose finished file is still on disk."""
+        live = set()
+        for item in rendered:
+            path = Path((item.files or {}).get("mp4") or "")
+            if path.is_file():
+                live.add((round(item.source_start_s, 1), round(item.source_end_s, 1)))
+        return len(live)
 
     def _load_seed(self, run_dir: Path) -> int:
         """Reuse the seed when this job is resumed. A new run gets a new seed."""

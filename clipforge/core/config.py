@@ -467,6 +467,7 @@ class GuiConfig(_Strict):
 
     default_game: str = "valorant"
     default_max_clips: int = 8
+    video_suffixes: list[str] = Field(default_factory=lambda: [".mp4", ".mov", ".mkv", ".webm", ".m4v"])
     default_platforms: list[str] = Field(default_factory=lambda: ["tiktok", "instagram_reels", "facebook_reels"])
     window_width: int = 1080
     window_height: int = 820

@@ -103,10 +103,11 @@ def test_empty_and_error_copy(tmp_path, app_config) -> None:
     _app()
     window = MainWindow(app_config, skip_wizard=True)
     window.set_destination(tmp_path)
-    assert "Paste a Twitch link" in window.results.empty.text()
+    assert "Clips from this video" in window.results.empty.text()
     window._find_clips()
     assert window.banner.isHidden() is False
-    assert "Paste a Twitch link" in window.banner.text()
+    assert "empty" in window.banner.text().lower()
+    assert "Paste a Twitch" in window.next_action.text()
     window._failed("That VOD is private or expired.")
     assert window.banner.text() == "That VOD is private or expired."
     assert window.stack.currentWidget() is window.job_page

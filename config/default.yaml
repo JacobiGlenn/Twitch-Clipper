@@ -398,6 +398,7 @@ games:
 gui:
   default_game: valorant
   default_max_clips: 8
+  video_suffixes: [".mp4", ".mov", ".mkv", ".webm", ".m4v"]
   default_platforms: [tiktok, instagram_reels, facebook_reels]
   window_width: 1080
   window_height: 820

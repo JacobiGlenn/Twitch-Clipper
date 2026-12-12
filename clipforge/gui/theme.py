@@ -232,14 +232,14 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
     QLabel#clipTitle {{ font-weight: {ty.weight_bold}; background: transparent; }}
     QLabel#clipBadges, QLabel#clipMeta {{ color: {c.text_muted}; font-size: {ty.caption}px; background: transparent; }}
     QLineEdit#hookEdit {{ font-weight: {ty.weight_bold}; padding: {s.xs}px {s.sm}px; }}
-    QLabel#dropZone {{
+    QLabel#dropZone, QFrame#dropZone {{
         background: {c.surface};
         color: {c.text_muted};
         border: 1px dashed {c.border_strong};
         border-radius: {r.lg}px;
         padding: {s.md}px;
     }}
-    QLabel#dropZone:focus {{ border: {focus.ring_px}px solid {c.focus}; }}
+    QLabel#dropZone:focus, QFrame#dropZone:focus {{ border: {focus.ring_px}px solid {c.focus}; }}
     QLabel#firstRun {{
         background: {c.surface};
         color: {c.text};

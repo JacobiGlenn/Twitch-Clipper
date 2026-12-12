@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from clipforge import __version__
 from clipforge.core.config import AppConfig
 from clipforge.core.events import ProgressEvent
 from clipforge.core.models import JobOptions, JobRequest
@@ -99,7 +100,7 @@ class MainWindow(QMainWindow):
     def __init__(self, config: AppConfig, skip_wizard: bool = False) -> None:
         super().__init__()
         self.config = config
-        self.setWindowTitle("ClipForge")
+        self.setWindowTitle(f"ClipForge {__version__}")
         self.resize(
             max(config.gui.window_width, config.editor.window_width),
             max(config.gui.window_height, config.editor.window_height),
@@ -165,7 +166,9 @@ class MainWindow(QMainWindow):
         col = QVBoxLayout(column)
         col.setSpacing(12)
         col.setContentsMargins(0, 0, 0, 0)
-        hero = QLabel("Find clips")
+        self.version_eyebrow = QLabel(__version__)
+        self.version_eyebrow.setObjectName("eyebrow")
+        hero = QLabel("ClipForge")
         hero.setObjectName("hero")
         hint = QLabel("Paste a Twitch link or drop a video. ClipForge finds the moments, adds captions, and saves vertical clips. Nothing is posted.")
         hint.setObjectName("hint")
@@ -282,6 +285,7 @@ class MainWindow(QMainWindow):
         results_head.addWidget(self.export_button)
         results_head.addWidget(self.folder_button)
         self.results = ResultsGrid(self.config)
+        col.addWidget(self.version_eyebrow)
         col.addWidget(hero)
         col.addWidget(hint)
         col.addWidget(self.first_run)
@@ -496,7 +500,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "About ClipForge",
-            "ClipForge\nMain author: Jacobi Glenn\nGitHub: JacobiGlenn",
+            f"ClipForge {__version__}\nMain author: Jacobi Glenn\nGitHub: JacobiGlenn",
         )
 
     def _back_home(self) -> None:

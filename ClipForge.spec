@@ -1,8 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
+import re
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import collect_all
 
+_version = re.search(r'__version__ = "([^"]+)"', Path("clipforge/__init__.py").read_text(encoding="utf-8")).group(1)
 datas = [('config', 'config'), ('assets', 'assets')]
 binaries = []
 hiddenimports = []
@@ -66,4 +70,11 @@ app = BUNDLE(
     name='ClipForge.app',
     icon=None,
     bundle_identifier='com.jacobiglenn.clipforge',
+    version=_version,
+    info_plist={
+        'CFBundleDisplayName': 'ClipForge',
+        'CFBundleName': 'ClipForge',
+        'CFBundleShortVersionString': _version,
+        'CFBundleVersion': _version,
+    },
 )

@@ -11,6 +11,12 @@ def style_sheet() -> str:
         font-size: 15px;
     }
     QLabel { background: transparent; }
+    QLabel#eyebrow {
+        color: #a39e93;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 1px;
+    }
     QLabel#hero {
         font-size: 34px;
         font-weight: 600;

@@ -52,6 +52,10 @@ def _clip_json(path: Path, clip_id: int, platform: str, title: str = "Watch This
 def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     _app()
     window = MainWindow(app_config, skip_wizard=True)
+    from clipforge import __version__
+
+    assert window.windowTitle() == f"ClipForge {__version__}"
+    assert window.version_eyebrow.text() == __version__
     assert window.link_input.placeholderText().startswith("https://www.twitch.tv/videos/")
     assert window.start.text() == "Find clips"
     assert window.start.isEnabled() is False

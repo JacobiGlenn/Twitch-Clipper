@@ -243,6 +243,12 @@ class EditorConfig(_Strict):
     scale_handle_px: int
     word_min_px: int
     playhead_width_px: int
+    nudge_fraction: float
+    scale_step: float
+    trim_step_s: float
+    scrub_burst_ms: int
+    load_timeout_ms: int
+    blur_downscale: int
 
 
 class OverviewConfig(_Strict):

@@ -212,7 +212,7 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
         color: {c.text};
     }}
     QProgressBar::chunk {{ background: {c.accent}; border-radius: {r.sm}px; }}
-    QFrame#clipTile, QFrame#clipCard, QFrame#card, QFrame#libraryCard {{
+    QFrame#clipTile, QFrame#clipCard, QFrame#card, QFrame#libraryCard, QFrame#libraryPreview {{
         background: {c.surface};
         border: 1px solid {c.border};
         border-radius: {r.lg}px;
@@ -220,8 +220,14 @@ def style_sheet(tokens: DesignTokens | None = None) -> str:
     QFrame#clipTile[selected="true"], QFrame#libraryCard[selected="true"] {{
         border-color: {c.accent};
     }}
-    QFrame#clipTile:focus, QFrame#libraryCard:focus, QFrame#card:focus {{
+    QFrame#libraryCard[missing="true"] {{
+        border-color: {c.error_border};
+    }}
+    QFrame#clipTile:focus, QFrame#libraryCard:focus, QFrame#card:focus, QFrame#libraryPreview:focus {{
         border: {focus.ring_px}px solid {c.focus};
+    }}
+    QLineEdit#librarySearch {{
+        min-width: {t.library.search_min_width}px;
     }}
     QLabel#clipThumb {{
         background: {c.bg};

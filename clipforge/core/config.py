@@ -243,6 +243,22 @@ class EditorConfig(_Strict):
     playhead_width_px: int
 
 
+class OverviewConfig(_Strict):
+    """Video overview screen. Sizes, trash time, and labels live in YAML."""
+
+    trash_dirname: str
+    trash_keep_s: float
+    day_s: float
+    hour_s: float
+    card_width: int
+    thumb_width: int
+    thumb_height: int
+    grid_gap: int
+    score_decimals: int
+    preview_caption_words: int
+    platform_labels: dict[str, str]
+
+
 class SensitiveConfig(_Strict):
     mask_token: str
     bleep_hz: float
@@ -531,6 +547,7 @@ class AppConfig(_Strict):
     captions: CaptionsConfig
     hook: HookConfig
     editor: EditorConfig
+    overview: OverviewConfig
     sensitive: SensitiveConfig
     outro: OutroConfig
     encode: EncodeConfig

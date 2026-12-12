@@ -219,6 +219,22 @@ editor:
   word_min_px: 8
   playhead_width_px: 2
 
+overview:
+  trash_dirname: "trash"
+  trash_keep_s: 259200
+  day_s: 86400
+  hour_s: 3600
+  card_width: 196
+  thumb_width: 172
+  thumb_height: 306
+  grid_gap: 14
+  score_decimals: 1
+  preview_caption_words: 4
+  platform_labels:
+    tiktok: TikTok
+    instagram_reels: Reels
+    facebook_reels: Facebook
+
 sensitive:
   mask_token: "****"
   bleep_hz: 880

@@ -50,6 +50,7 @@ action:
 logo:
   header_px: 36
   icon_px: 1024
+  fill_ratio: 0.90
   word: "Clip"
   font_family: "Times New Roman"
   fallback_families:

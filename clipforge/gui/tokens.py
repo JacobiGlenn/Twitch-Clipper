@@ -71,6 +71,7 @@ class ActionTokens(_Strict):
 class LogoTokens(_Strict):
     header_px: int
     icon_px: int
+    fill_ratio: float = 0.90
     word: str
     font_family: str
     fallback_families: list[str]

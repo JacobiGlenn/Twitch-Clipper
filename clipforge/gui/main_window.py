@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QSizePolicy,
@@ -35,6 +36,7 @@ from clipforge.gui.drop_zone import DropZone
 from clipforge.gui.feedback_review import FeedbackReviewView
 from clipforge.gui.job_view import JobView
 from clipforge.gui.options_panel import OptionsPanel
+from clipforge.gui.overview_view import OverviewView
 from clipforge.gui.review_view import ReviewView
 from clipforge.gui.theme import style_sheet
 
@@ -177,7 +179,7 @@ class MainWindow(QMainWindow):
         self.review = ReviewView(config)
         self.review.rerender_requested.connect(self._rerender_captions)
         self.review.export_requested.connect(self._export_clip)
-        self.review.back.connect(lambda: self.stack.setCurrentWidget(self.job_page))
+        self.review.back.connect(lambda: self.stack.setCurrentWidget(self.overview_page))
         self.review_page = self.review
         self.stack.addWidget(self.review_page)
         self.feedback_review = FeedbackReviewView(config)
@@ -185,6 +187,14 @@ class MainWindow(QMainWindow):
         self.feedback_review_page = self.feedback_review
         self.stack.addWidget(self.feedback_review_page)
         self._refresh_feedback_prompt()
+        self.overview = OverviewView(config)
+        self.overview.back.connect(self._show_progress)
+        self.overview.open_clip.connect(self._open_clip_in_editor)
+        self.overview.rerender_requested.connect(self._rerender_from_overview)
+        self.overview.rerender_all_requested.connect(self._rerender_many_from_overview)
+        self.overview.export_requested.connect(self._export_files)
+        self.overview_page = self.overview
+        self.stack.addWidget(self.overview_page)
         if not skip_wizard:
             settings = load_settings(config)
             self.set_destination(Path(settings.destination) if settings.destination else default_files_dir())
@@ -401,22 +411,71 @@ class MainWindow(QMainWindow):
 
     def _show_review(self) -> None:
         if self.destination is not None:
-            run = self._latest_run_dir()
-            self.review.load_folder(run or self.destination)
+            self.overview.load_folder(self.destination)
+        self.stack.setCurrentWidget(self.overview_page)
+
+    def _open_clip_in_editor(self, metadata_path: str) -> None:
+        """Open one clip from the overview in the review editor."""
+        target = Path(metadata_path)
+        self.review.load_folder(self.overview.run_dir or target.parent)
+        for row in range(self.review.list.count()):
+            item = self.review.list.item(row)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == str(target):
+                self.review.list.setCurrentRow(row)
+                break
         self.stack.setCurrentWidget(self.review_page)
 
-    def _latest_run_dir(self) -> Path | None:
-        """Most recently written run folder under the destination."""
-        if self.destination is None or not self.destination.is_dir():
-            return None
-        runs = [
-            path
-            for path in self.destination.iterdir()
-            if path.is_dir() and not path.name.startswith(".") and path.name != "_incoming"
-        ]
-        if not runs:
-            return None
-        return max(runs, key=lambda path: path.stat().st_mtime)
+    def _rerender_from_overview(self, metadata_path: str) -> None:
+        """Re-render the one clip whose hook or captions changed on the overview."""
+        from clipforge.core.errors import ClipForgeError
+        from clipforge.core.pipeline import rerender_clip
+
+        path = Path(metadata_path)
+        self.overview.status.setText("Re-rendering this clip…")
+        try:
+            rerender_clip(self.config, path)
+        except ClipForgeError as exc:
+            self.overview.status.setText(exc.user_message)
+            return
+        clip_id = _clip_id_of(path)
+        if clip_id is not None:
+            self.overview.refresh_clip(clip_id)
+        self.overview.status.setText("Re-render finished.")
+
+    def _rerender_many_from_overview(self, paths: list) -> None:
+        """Re-render every clip after one caption spot was applied to all."""
+        from clipforge.core.errors import ClipForgeError
+        from clipforge.core.pipeline import rerender_clip
+
+        failed = 0
+        for text in paths:
+            self.overview.status.setText(f"Re-rendering {Path(str(text)).name}…")
+            QApplication.processEvents()
+            try:
+                rerender_clip(self.config, Path(str(text)))
+            except ClipForgeError:
+                failed += 1
+        if self.destination is not None:
+            self.overview.load_folder(self.destination)
+        if failed:
+            self.overview.status.setText(f"{failed} clip{'s' if failed != 1 else ''} could not be re-rendered.")
+        else:
+            self.overview.status.setText("Every clip uses the new caption spot.")
+
+    def _export_files(self, files: list) -> None:
+        """Copy the chosen clip videos into a folder the user picks."""
+        import shutil
+
+        chosen = QFileDialog.getExistingDirectory(self, "Download clips", str(self.destination or Path.home()))
+        if not chosen:
+            return
+        copied = 0
+        for text in files:
+            source = Path(str(text))
+            if source.is_file():
+                shutil.copy2(source, Path(chosen) / source.name)
+                copied += 1
+        self.overview.status.setText(f"Downloaded {copied} file{'s' if copied != 1 else ''}." if copied else "Nothing was downloaded.")
 
     def _continue(self) -> None:
         found = self._source()
@@ -557,7 +616,20 @@ class MainWindow(QMainWindow):
         self.job_view.set_elapsed(elapsed)
         self.job_view.cancel_button.setEnabled(False)
         if self.destination is not None:
-            self.review.load_folder(self.destination)
+            self.overview.load_folder(self.destination)
+            self.stack.setCurrentWidget(self.overview_page)
+
+
+def _clip_id_of(metadata_path: Path) -> int | None:
+    """Clip id stored in a clip JSON, or None when the file cannot be read."""
+    import json
+
+    try:
+        payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    value = payload.get("clip_id") if isinstance(payload, dict) else None
+    return int(value) if isinstance(value, int) else None
 
 
 def launch(config: AppConfig | None = None) -> None:

@@ -2,6 +2,8 @@
 
 ClipForge turns a long Twitch VOD, or a local video, into short vertical clips for TikTok, Instagram Reels, and Facebook Reels. It runs on your machine. It does not upload, post, or schedule anything.
 
+Main author: Jacobi Glenn ([JacobiGlenn](https://github.com/JacobiGlenn)).
+
 Each clip is 1080×1920 with cuts, word-by-word captions, a three-word hook, and a 2–5 second outro that credits the streamer. The destination folder also gets sidecar subtitles, post captions, per-clip metadata, and a report.
 
 Music detection is a heuristic. It cannot guarantee that copyrighted music was caught. Review every file before you post it. Clip your own content, or content you have permission to repost. Each clip records the source, the streamer, the timestamps, and a Twitch deep link when the source is a VOD.

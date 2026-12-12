@@ -297,6 +297,31 @@ games:
       watch_name: ob1cobi
     caption_y_fraction: 0.73
 
+gui:
+  default_game: valorant
+  default_max_clips: 8
+  default_platforms: [tiktok, instagram_reels, facebook_reels]
+  window_width: 1080
+  window_height: 820
+  window_min_width: 760
+  window_min_height: 620
+  input_column_max_width: 720
+  card_width: 176
+  thumb_width: 160
+  thumb_height: 220
+  score_decimals: 1
+  local_streamer_fallback: local
+  export_folder_name: export
+  clock_interval_ms: 1000
+  eta_min_fraction: 0.05
+  platform_labels:
+    tiktok: TikTok
+    instagram_reels: Instagram
+    facebook_reels: Facebook
+  game_labels:
+    valorant: Valorant
+    general: Anything
+
 scout:
   probes: 20
   window_s: 14

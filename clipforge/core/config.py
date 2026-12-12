@@ -344,6 +344,40 @@ class ScoutConfig(_Strict):
     concat_copy: bool = True
 
 
+class GuiConfig(_Strict):
+    """Home-screen defaults. The desktop window reads these instead of hardcoded numbers."""
+
+    default_game: str = "valorant"
+    default_max_clips: int = 8
+    default_platforms: list[str] = Field(default_factory=lambda: ["tiktok", "instagram_reels", "facebook_reels"])
+    window_width: int = 1080
+    window_height: int = 820
+    window_min_width: int = 760
+    window_min_height: int = 620
+    input_column_max_width: int = 720
+    card_width: int = 176
+    thumb_width: int = 160
+    thumb_height: int = 220
+    score_decimals: int = 1
+    local_streamer_fallback: str = "local"
+    export_folder_name: str = "export"
+    clock_interval_ms: int = 1000
+    eta_min_fraction: float = 0.05
+    platform_labels: dict[str, str] = Field(
+        default_factory=lambda: {
+            "tiktok": "TikTok",
+            "instagram_reels": "Instagram",
+            "facebook_reels": "Facebook",
+        }
+    )
+    game_labels: dict[str, str] = Field(
+        default_factory=lambda: {
+            "valorant": "Valorant",
+            "general": "Anything",
+        }
+    )
+
+
 class LexiconConfig(_Strict):
     laughter_emotes: list[str]
     hype_emotes: list[str]
@@ -446,6 +480,7 @@ class AppConfig(_Strict):
     lexicon: LexiconConfig
     games: dict[str, GameProfile] = Field(default_factory=dict)
     scout: ScoutConfig = Field(default_factory=ScoutConfig)
+    gui: GuiConfig = Field(default_factory=GuiConfig)
     platforms: dict[str, PlatformPreset]
     caption_styles: dict[str, CaptionStyle]
     sensitive_terms: SensitiveTerms = Field(default_factory=lambda: SensitiveTerms(tiers={}, leetspeak={}))

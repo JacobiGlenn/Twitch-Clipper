@@ -446,10 +446,24 @@ class ScoutConfig(_Strict):
     clip_s: float = 20
     lead_s: float = 4
     beam_size: int = 1
+    whisper_model: str = "base"
     hud_sample_s: float = 1.5
     measure_loudness: bool = False
     concat_copy: bool = True
     windows: int = 4
+
+
+class OutputConfig(_Strict):
+    """Final clip names. The destination folder keeps only these videos."""
+
+    filename: str = "{streamer}_stream{vod_id}_{platform}{n}.mp4"
+    platform_names: dict[str, str] = Field(
+        default_factory=lambda: {
+            "tiktok": "TikTok",
+            "instagram_reels": "Instagram",
+            "facebook_reels": "Facebook",
+        }
+    )
 
 
 class LexiconConfig(_Strict):
@@ -558,6 +572,7 @@ class AppConfig(_Strict):
     lexicon: LexiconConfig
     games: dict[str, GameProfile] = Field(default_factory=dict)
     scout: ScoutConfig = Field(default_factory=ScoutConfig)
+    output: OutputConfig = Field(default_factory=OutputConfig)
     platforms: dict[str, PlatformPreset]
     caption_styles: dict[str, CaptionStyle]
     sensitive_terms: SensitiveTerms = Field(default_factory=lambda: SensitiveTerms(tiers={}, leetspeak={}))

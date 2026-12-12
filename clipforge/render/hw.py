@@ -73,8 +73,22 @@ def prove_encoder(encoder: str, config: AppConfig) -> bool:
     return True
 
 
+_CHOSEN: dict[tuple[str, int, float], str] = {}
+
+
 def choose_encoder(config: AppConfig) -> str:
     """Return a proven encoder. auto tries hardware, then libx264."""
+    key = (config.encode.video_encoder, config.encode.fps, config.encode.hw_test_s)
+    cached = _CHOSEN.get(key)
+    if cached:
+        return cached
+    chosen = _choose_encoder(config)
+    _CHOSEN[key] = chosen
+    return chosen
+
+
+def _choose_encoder(config: AppConfig) -> str:
+    """Prove one encoder. Callers should use choose_encoder."""
     requested = config.encode.video_encoder
     if requested and requested != "auto":
         if prove_encoder(requested, config):

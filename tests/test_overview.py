@@ -76,6 +76,55 @@ def test_load_groups_platforms_and_finds_latest_run(run_dir, tmp_path) -> None:
     assert overview.is_run_folder(run_dir)
 
 
+def test_destination_of_videos_finds_the_cache_run(tmp_path, app_config) -> None:
+    from clipforge.core.paths import cache_dir
+
+    dest = tmp_path / "videos"
+    dest.mkdir()
+    (dest / "Shroud_stream2956233994_TikTok1.mp4").write_bytes(b"clip")
+    job = cache_dir(app_config.paths.settings_dirname) / "jobs" / "job-overview"
+    job.mkdir(parents=True)
+    (job / "run_summary.json").write_text("{}", encoding="utf-8")
+    platform = job / "tiktok"
+    platform.mkdir()
+    video = dest / "Shroud_stream2956233994_TikTok1.mp4"
+    metadata = ClipMetadata(
+        clip_id=1,
+        platform="tiktok",
+        streamer="Shroud",
+        source_start="0:10",
+        source_end="0:18",
+        source_start_s=10,
+        source_end_s=18,
+        clip_length_s=8,
+        outro_length_s=3,
+        virality_score=8.0,
+        reasons=["loud"],
+        biggest_retention_risk="slow open",
+        primary_category="clutch_skill",
+        categories=["clutch_skill"],
+        platform_fit={"tiktok": 8.0},
+        hook_title="Big Play Here",
+        layout="stack",
+        files={"mp4": str(video)},
+    )
+    (platform / "clip.json").write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    thumbs = job / "thumbs"
+    thumbs.mkdir()
+    (thumbs / "Shroud_stream2956233994_TikTok1.jpg").write_bytes(b"jpg")
+    import os
+    import time
+
+    later = time.time() + 30
+    os.utime(job, (later, later))
+    found = overview.latest_run_folder(dest)
+    assert found == job
+    clips = overview.load_clips(found)
+    assert clips[0].mp4_paths["tiktok"] == str(video)
+    assert clips[0].thumb == str(thumbs / "Shroud_stream2956233994_TikTok1.jpg")
+    assert {path.name for path in dest.iterdir()} == {video.name}
+
+
 def test_keep_and_confirm_all_persist(run_dir) -> None:
     overview.keep_clip(run_dir, 2)
     assert [clip.status for clip in overview.load_clips(run_dir)] == ["pending", "kept", "pending"]

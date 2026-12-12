@@ -13,12 +13,13 @@ import numpy as np
 
 from clipforge.core.cache import Cache
 from clipforge.core.config import AppConfig, config_hash
-from clipforge.core.errors import ClipForgeError, TranscriptRequired, ValidationFailed
+from clipforge.core.errors import ClipForgeError, TranscriptRequired, ValidationFailed, VodUnavailableError
 from clipforge.core.events import EventBus, ProgressEvent
 from clipforge.core.ffmpeg import run_ffmpeg
 from clipforge.core.progress import ProgressTracker
 from clipforge.core.jobs import JobStore
 from clipforge.core.logging import configure_logging, log_event, logger
+from clipforge.core.paths import cache_dir
 from clipforge.core.models import (
     Candidate,
     ChatLog,
@@ -48,8 +49,8 @@ from clipforge.ingest.downloader import TwitchDownloaderCLI, YtDlpDownloader
 from clipforge.ingest.local_file import ensure_free_space, estimate_bytes, extract_wav
 from clipforge.ingest.probe import probe_media
 from clipforge.ingest.twitch_meta import download_avatar, fetch_helix, metadata_from_info, metadata_from_url_only
-from clipforge.ingest.urlparse import parse_twitch_url
-from clipforge.output.layout import run_directory
+from clipforge.ingest.fast_take import vod_cache_dir
+from clipforge.ingest.urlparse import looks_like_twitch_url, normalize_twitch_url, parse_twitch_url
 from clipforge.output.metadata import build_metadata, write_clip_files, write_index
 from clipforge.output.report import write_reports
 from clipforge.render.encode import concat_body_outro, render_body, render_outro_video
@@ -90,6 +91,10 @@ class Pipeline:
         self._watch_names: list[str] = []
         self._spans: list[tuple[float, float, float]] = []
         self._transcript_cache: Path | None = None
+        self._pending_hud = None
+        self._encoder_future = None
+        self._whisper_future = None
+        self._warmup_pool: ThreadPoolExecutor | None = None
 
     def cancel(self) -> None:
         """Ask the current run to stop between stages."""
@@ -104,7 +109,8 @@ class Pipeline:
         """Execute the request. A previous job id resumes that row."""
         destination = Path(request.destination)
         destination.mkdir(parents=True, exist_ok=True)
-        store = JobStore(destination / ".clipforge" / "jobs.sqlite")
+        self._cache_root = cache_dir(self.config.paths.settings_dirname)
+        store = JobStore(self._cache_root / "jobs.sqlite")
         if job_id:
             existing = store.get(job_id)
             if existing is None:
@@ -118,11 +124,12 @@ class Pipeline:
         if self._cancel:
             raise ClipForgeError("Cancelled.")
         clear_cancel()
-        configure_logging(destination / ".clipforge" / "clipforge.log", term_list(self.config))
+        configure_logging(self._cache_root / "clipforge.log", term_list(self.config))
         summaries: list[RunSummary] = []
         sources = list(request.files)
         if request.url:
-            sources = [request.url, *sources]
+            sources = [normalize_twitch_url(request.url), *sources]
+        sources = [normalize_twitch_url(source) if looks_like_twitch_url(source) else source for source in sources]
         if not sources:
             raise ClipForgeError("Add a Twitch URL or at least one video file.")
         self._job_id = record_id
@@ -143,6 +150,8 @@ class Pipeline:
             if isinstance(exc, ClipForgeError):
                 raise
             raise ClipForgeError(message) from exc
+        finally:
+            self._clean_destination(destination)
 
     def _run_source(self, request: JobRequest, source: str, job_id: str, store: JobStore) -> RunSummary:
         started = time.monotonic()
@@ -179,8 +188,13 @@ class Pipeline:
             meta.display_name = login
         vod_id = meta.vod_id or f"local-{sha1_text(str(media_path))[:8]}"
         meta.vod_id = vod_id
-        run_dir = run_directory(Path(request.destination), login, vod_id)
-        work = run_dir / "_work"
+        run_dir = self._cache_root / "jobs" / job_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        if meta.url and meta.vod_id:
+            work = vod_cache_dir(cfg, meta.vod_id) / "work"
+        else:
+            work = run_dir / "_work"
+        work.mkdir(parents=True, exist_ok=True)
         cache = Cache(work, Cache.make_key(file_signature(media_path) if media_path.is_file() else source, config_hash(cfg), options.model_dump_json()))
         store.mark_stage(job_id, "ingest", "done", {"run_dir": str(run_dir)})
         self._emit(job_id, "ingest", "Source is ready", 1.0)
@@ -201,10 +215,21 @@ class Pipeline:
         platforms = options.platforms or list(cfg.platforms)
         min_len, max_len = length_bounds(cfg, platforms, options.min_length_s, options.max_length_s)
         kept, review = self._select(features, transcript, chat, cfg, duration, platforms, min_len, max_len, options, login, cache)
+        if not kept and meta.clip_slug and review:
+            chosen = max(review, key=lambda item: item.score)
+            kept = [
+                chosen.model_copy(
+                    update={
+                        "review_only": False,
+                        "judgement": chosen.judgement.model_copy(update={"keep": True, "reject_reason": None}),
+                    }
+                )
+            ]
+            warnings.append("That link is already one clip, so it was kept even though the hunt score was low.")
         stage_times["select"] = time.monotonic() - t0
         self._emit(job_id, "select", f"{len(kept)} clips kept", 1.0)
 
-        encoder = choose_encoder(cfg)
+        encoder = self._encoder_name(cfg)
         profile = load_profile(login)
         facecam = profile.facecam or (detect_facecam(media_path, cfg) if probe.video is not None else None)
         layout = choose_layout(probe, facecam, cfg, options.layout or profile.layout)
@@ -244,10 +269,11 @@ class Pipeline:
             rendered.extend(clips)
             thumbs.update(shot)
 
+        self._platform_counts: dict[str, int] = {}
         if workers == 1 or len(tasks) <= 1:
             for task in tasks:
                 self._check()
-                _collect(self._render_one(task, request, meta, cfg, encoder, platforms, outro_s, run_dir))
+                self._render_task(task, request, meta, cfg, encoder, platforms, outro_s, run_dir, warnings, _collect)
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [
@@ -256,7 +282,19 @@ class Pipeline:
                 ]
                 for future in as_completed(futures):
                     self._check()
-                    _collect(future.result())
+                    try:
+                        _collect(future.result())
+                    except ClipForgeError as exc:
+                        if exc.user_message == "Cancelled.":
+                            raise
+                        warnings.append(exc.user_message)
+                        log_event(logger(), "clip_failed", error=exc.user_message)
+                    except Exception as exc:
+                        warnings.append("One clip failed and the rest kept going.")
+                        log_event(logger(), "clip_failed", error=type(exc).__name__)
+        if not rendered:
+            detail = warnings[-1] if warnings else "No clip could be finished."
+            raise ClipForgeError(detail)
         stage_times["render"] = time.monotonic() - t0
         self._emit(job_id, "render", "Renders finished", 1.0)
         self._write_review(review, run_dir)
@@ -283,7 +321,8 @@ class Pipeline:
         write_index(run_dir / "index.csv", rendered)
         write_reports(run_dir, summary, rendered, review, thumbs)
         (run_dir / "run_summary.json").write_text(summary.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        self._emit(job_id, "output", str(run_dir), 1.0)
+        self._clean_destination(Path(request.destination))
+        self._emit(job_id, "output", str(Path(request.destination)), 1.0)
         return summary
 
     def _attach_fight_video(self, request: JobRequest, tasks: list[dict], work: Path, cfg: AppConfig) -> MediaProbe:
@@ -368,18 +407,20 @@ class Pipeline:
 
     def _ingest_fast(self, request: JobRequest, source: str, parsed, cfg: AppConfig, warnings: list[str]):
         """One fight: short listening windows, then a single picture. The rest of the VOD is not downloaded."""
-        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names, vod_cache_dir
+        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names
         from clipforge.signals.hud import watch_names
 
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         profile = cfg.games.get(request.options.game or "")
         hud = profile.hud if profile is not None else None
         watch = hud.watch_name if hud is not None else ""
-        work = Path(request.destination) / "_incoming"
+        work = self._cache_root / "incoming"
         work.mkdir(parents=True, exist_ok=True)
         needed = estimate_bytes(cfg.scout.clip_s, cfg.tools.bitrate_fallback_bps, cfg, clips=1)
         ensure_free_space(Path(request.destination), needed, cfg, full_download=False)
         cfg.whisper.beam_size = cfg.scout.beam_size
+        cfg.whisper.model = cfg.scout.whisper_model
+        self._start_warmup(cfg)
         cfg.encode.measure_loudness = cfg.scout.measure_loudness
         cfg.encode.concat_copy = cfg.scout.concat_copy
         cfg.selection.transcript_pad_s = max(cfg.selection.transcript_pad_s, cfg.scout.clip_s)
@@ -395,7 +436,7 @@ class Pipeline:
             done = min(0.95, seen["n"] / 8)
             self._emit(self._job_id, "ingest", message, parts.meta + parts.download * done)
 
-        cache_dir = vod_cache_dir(Path(request.destination), parsed.vod_id or "vod")
+        vod_dir = vod_cache_dir(cfg, parsed.vod_id or parsed.clip_slug or "vod")
         take = fetch_fast_take(
             self.downloader,
             source,
@@ -406,13 +447,15 @@ class Pipeline:
             watch_names(request.options.streamer_login, watch),
             progress,
             count=wanted,
-            cache_dir=cache_dir,
+            cache_dir=vod_dir,
+            score_hud=False,
         )
+        self._pending_hud = (Path(take.path), hud, list(streamer_names(take.info, request.options.streamer_login, watch)))
         self._vod_shift = take.offset_s
         self._spans = list(take.spans)
-        self._transcript_cache = cache_dir / f"transcript_{int(take.offset_s)}_{wanted}.json"
+        self._transcript_cache = vod_dir / f"transcript_{int(take.offset_s)}_{wanted}.json"
         self._preset_hud = take.hud_score
-        self._hud_already = True
+        self._hud_already = False
         media = Path(take.path)
         probe = probe_media(media, cfg)
         warnings.extend(probe.warnings)
@@ -445,8 +488,19 @@ class Pipeline:
             self._emit(self._job_id, "ingest", "Source file is ready", 1.0)
             return meta, path, probe, chat, 0, 0
         parsed = parse_twitch_url(source)
+        source = parsed.url
         if request.options.mode != "full_download":
-            return self._ingest_fast(request, source, parsed, cfg, warnings)
+            try:
+                return self._ingest_fast(request, source, parsed, cfg, warnings)
+            except ClipForgeError as exc:
+                if exc.user_message == "Cancelled." or isinstance(exc, VodUnavailableError):
+                    raise
+                warnings.append(f"The fast listen failed ({exc.user_message}). Trying the slower path.")
+                log_event(logger(), "scout_fallback", error=exc.user_message)
+                self._vod_shift = 0.0
+                self._spans = []
+                self._hud_already = False
+                self._transcript_cache = None
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         meta = fetch_helix(parsed, cfg)
         info = None
@@ -464,7 +518,7 @@ class Pipeline:
         full = request.options.mode == "full_download"
         needed = estimate_bytes(meta.duration_s or 0, cfg.tools.bitrate_fallback_bps, cfg)
         ensure_free_space(Path(request.destination), needed, cfg, full_download=full)
-        work = Path(request.destination) / "_incoming"
+        work = self._cache_root / "incoming"
         work.mkdir(parents=True, exist_ok=True)
         dest = work / ("source.mp4" if full else "analysis.m4a")
         fmt = cfg.tools.ytdlp_format_full if full else cfg.tools.ytdlp_format_skim_audio
@@ -518,7 +572,7 @@ class Pipeline:
             return load_chat(Path(request.options.chat_path), request.options.chat_offset_s)
         if vod_id:
             secondary = TwitchDownloaderCLI(cfg)
-            dest = Path(request.destination) / "_incoming" / "chat.json"
+            dest = self._cache_root / "incoming" / "chat.json"
             if secondary.available():
                 try:
                     secondary.download_chat(vod_id, dest)
@@ -552,14 +606,45 @@ class Pipeline:
             self._emit(self._job_id, "signals", "Picture is skipped for this source", 0.55)
         else:
             self._emit(self._job_id, "signals", "Measuring the picture", 0.40)
-            raw.update(
-                visual_series(
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                visual_future = pool.submit(
+                    visual_series,
                     media,
                     duration,
                     cfg,
-                    progress=lambda done: self._emit(self._job_id, "signals", "Measuring the picture", 0.40 + 0.20 * done),
+                    lambda done: self._emit(self._job_id, "signals", "Measuring the picture", 0.40 + 0.20 * done),
                 )
-            )
+                transcript_future = pool.submit(self._transcript, options, wav, raw, duration, cfg, warnings)
+                hud_future = pool.submit(self._score_pending_hud, cfg) if self._pending_hud is not None else None
+                raw.update(visual_future.result())
+                transcript = transcript_future.result()
+                if hud_future is not None:
+                    hud_future.result()
+            if chat.messages:
+                chat_raw = chat_series(chat, duration, cfg)
+                lag = estimate_lag(raw["audio_loudness"], chat_raw["chat_rate"], cfg)
+                for name, values in chat_raw.items():
+                    raw[name] = shift_earlier(values, lag, cfg.sample_rate_hz)
+            else:
+                lag = None
+            self._emit(self._job_id, "signals", "Reading speech", 0.62)
+            raw.update(transcript_series(transcript, duration, cfg))
+            self._emit(self._job_id, "signals", "Combining the signals", 0.94)
+            score = fuse({key: value for key, value in raw.items() if key in {
+                "audio_loudness", "audio_onset", "audio_shout", "audio_burst", "chat_rate", "chat_burst", "chat_emote",
+                "chat_caps", "transcript_excitement", "transcript_rate", "visual_motion", "visual_cut",
+            }}, cfg)
+            if cfg.selection.favor_fights:
+                score = favor_fights(score, raw["audio_burst"], raw.get("speech_energy"))
+            raw["fused"] = score
+            raw["combo"] = combo_series(raw, cfg)
+            features = self._scoring_features(raw, transcript, duration, cfg)
+            series = {name: to_series(name, values, cfg.sample_rate_hz) for name, values in features.items()}
+            bundle = SignalBundle(duration_s=duration, sample_rate_hz=cfg.sample_rate_hz, series=series, chat_lag_s=lag)
+            signals_path.write_text(bundle.model_dump_json(), encoding="utf-8")
+            transcript_path.write_text(transcript.model_dump_json(), encoding="utf-8")
+            cache.mark("signals")
+            return features, transcript, bundle, duration
         if chat.messages:
             chat_raw = chat_series(chat, duration, cfg)
             lag = estimate_lag(raw["audio_loudness"], chat_raw["chat_rate"], cfg)
@@ -590,6 +675,12 @@ class Pipeline:
     def _transcript(self, options, wav: Path, raw: dict, duration: float, cfg: AppConfig, warnings: list[str]) -> Transcript:
         cached = self._transcript_cache
         source_transcript = Path(options.transcript_path) if options.transcript_path else cached
+        transcript_ready = source_transcript is not None and source_transcript.is_file()
+        if self._whisper_future is not None and not transcript_ready:
+            try:
+                self._whisper_future.result()
+            except Exception:
+                log_event(logger(), "whisper_warmup_failed")
         if source_transcript is not None and source_transcript.is_file():
             transcript = Transcript.model_validate_json(source_transcript.read_text(encoding="utf-8"))
             words = [word.model_copy(update={"index": index}) for index, word in enumerate(transcript.words)]
@@ -752,7 +843,8 @@ class Pipeline:
         for platform in platforms:
             fit = candidate.judgement.platform_fit.get(platform)
             preset = cfg.platforms.get(platform)
-            if preset is None or fit is None or fit.score < preset.fit_threshold:
+            explicit_clip = bool(meta.clip_slug)
+            if preset is None or (not explicit_clip and (fit is None or fit.score < preset.fit_threshold)):
                 continue
             if request.options.render_review is False and candidate.review_only:
                 continue
@@ -782,7 +874,19 @@ class Pipeline:
                 words=task["words"],
                 clip_length_s=edl.duration_s,
             )
-            paths = write_clip_files(folder, candidate, platform, cfg, metadata, "")
+            self._platform_counts[platform] = self._platform_counts.get(platform, 0) + 1
+            paths = write_clip_files(
+                folder,
+                candidate,
+                platform,
+                cfg,
+                metadata,
+                "",
+                destination=Path(request.destination),
+                streamer=meta.display_name or meta.login,
+                vod_id=meta.vod_id or "vod",
+                index=self._platform_counts[platform],
+            )
             write_srt(chunks, paths["srt"])
             write_ass(chunks, paths["srt"].with_suffix(".ass"), style, preset, cfg, candidate.judgement.hook_title)
             work = run_dir / "_work"
@@ -790,7 +894,12 @@ class Pipeline:
             body = work / f"{paths['mp4'].stem}_body.mp4"
             reused = self._reuse_clip(request, meta, shown, platform, edl, paths)
             if reused:
-                thumb = paths["mp4"].with_suffix(".jpg")
+                thumb = self._thumb_path(run_dir, paths["mp4"])
+                cached_thumb = self._cached_thumb(meta, shown, platform, edl, request)
+                if cached_thumb is not None:
+                    import shutil
+
+                    shutil.copyfile(cached_thumb, thumb)
                 thumbs[(candidate.clip_id, platform)] = thumb.name
                 metadata.files = {key: str(path) for key, path in paths.items()}
                 metadata.files["source"] = str(task["media"])
@@ -846,8 +955,9 @@ class Pipeline:
                     cfg.encode.concat_copy = False
                     log_event(logger(), "render_retry")
                     return self._render_one(task, request, meta, cfg, encoder, platforms, outro_s, run_dir)
+                paths["mp4"].unlink(missing_ok=True)
                 raise ValidationFailed(text)
-            thumb = paths["mp4"].with_suffix(".jpg")
+            thumb = self._thumb_path(run_dir, paths["mp4"])
             punch = source_to_output(candidate.punchline_ts - float(task.get("time_offset") or 0), edl) or 0.5
             run_ffmpeg(cfg, ["-ss", f"{max(0.1, punch):.3f}", "-i", str(paths["mp4"]), "-frames:v", "1", str(thumb)])
             thumbs[(candidate.clip_id, platform)] = thumb.name
@@ -856,7 +966,7 @@ class Pipeline:
             metadata.files["edl"] = str(work / f"edl_{candidate.clip_id}.json")
             metadata.files["layout"] = str(work / f"layout_{candidate.clip_id}.json")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
-            self._store_clip(request, meta, shown, platform, edl, paths)
+            self._store_clip(request, meta, shown, platform, edl, paths, thumb)
             rendered.append(metadata)
             self._render_done += 1
             self._emit(
@@ -871,6 +981,85 @@ class Pipeline:
                 start_s=shown.start,
             )
         return rendered, thumbs
+
+    def _start_warmup(self, cfg: AppConfig) -> None:
+        """Load Whisper and prove the encoder while the VOD is being listened to."""
+        from clipforge.signals.whisper_backend import warm_whisper
+
+        if self._warmup_pool is None:
+            self._warmup_pool = ThreadPoolExecutor(max_workers=2)
+        if self._whisper_future is None:
+            self._whisper_future = self._warmup_pool.submit(warm_whisper, cfg)
+        if self._encoder_future is None:
+            self._encoder_future = self._warmup_pool.submit(choose_encoder, cfg)
+
+    def _encoder_name(self, cfg: AppConfig) -> str:
+        if self._encoder_future is not None:
+            try:
+                return self._encoder_future.result()
+            except Exception:
+                log_event(logger(), "encoder_warmup_failed")
+        return choose_encoder(cfg)
+
+    def _score_pending_hud(self, cfg: AppConfig) -> None:
+        """Score the kill feed while audio and picture signals are measured."""
+        pending = self._pending_hud
+        if pending is None:
+            return
+        media, hud, names = pending
+        if hud is None:
+            self._hud_already = True
+            return
+        try:
+            if hud.sample_s != cfg.scout.hud_sample_s:
+                hud.sample_s = cfg.scout.hud_sample_s
+            self._preset_hud = score_hud_clip(media, hud, names[0] if names else hud.watch_name, cfg, names=names)
+        except Exception as exc:
+            self._preset_hud = 0.0
+            log_event(logger(), "hud_failed", error=type(exc).__name__)
+        self._hud_already = True
+        self._pending_hud = None
+
+    def _render_task(self, task, request, meta, cfg, encoder, platforms, outro_s, run_dir, warnings, collect) -> None:
+        try:
+            collect(self._render_one(task, request, meta, cfg, encoder, platforms, outro_s, run_dir))
+        except ClipForgeError as exc:
+            if exc.user_message == "Cancelled.":
+                raise
+            warnings.append(exc.user_message)
+            log_event(logger(), "clip_failed", error=exc.user_message)
+        except Exception as exc:
+            warnings.append("One clip failed and the rest kept going.")
+            log_event(logger(), "clip_failed", error=type(exc).__name__)
+
+    def _clean_destination(self, destination: Path) -> None:
+        """Remove pipeline leftovers. Finished mp4 files and the user's other files stay."""
+        import shutil
+
+        if not destination.is_dir():
+            return
+        for name in ("_incoming", "_work", ".clipforge", "thumbs"):
+            path = destination / name
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+        for path in destination.iterdir():
+            if not path.is_file():
+                continue
+            suffix = path.suffix.lower()
+            hidden_check = path.name.startswith(".") and suffix in {".png", ".jpg", ".jpeg"}
+            partial = path.name.endswith(".part") or path.name.endswith(".ytdl") or suffix in {".part", ".ytdl"}
+            if hidden_check or partial:
+                path.unlink(missing_ok=True)
+
+    def _thumb_path(self, run_dir: Path, video: Path) -> Path:
+        folder = run_dir / "thumbs"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / f"{video.stem}.jpg"
+
+    def _cached_thumb(self, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, request: JobRequest) -> Path | None:
+        folder = vod_cache_dir(self.config, meta.vod_id or "vod") / "clips"
+        thumb = folder / f"{self._clip_cache_key(request, shown, platform, edl)}.jpg"
+        return thumb if thumb.is_file() else None
 
     def _write_review(self, review: list[Candidate], run_dir: Path) -> None:
         folder = run_dir / "_review"
@@ -891,24 +1080,31 @@ class Pipeline:
         """Copy a clip this VOD already rendered. A changed option misses the cache."""
         import shutil
 
-        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        folder = vod_cache_dir(self.config, meta.vod_id or "vod") / "clips"
         key = self._clip_cache_key(request, shown, platform, edl)
         source = folder / f"{key}.mp4"
         thumb = folder / f"{key}.jpg"
         if not source.is_file() or source.stat().st_size < 1000 or not thumb.is_file():
             return False
         shutil.copyfile(source, paths["mp4"])
-        shutil.copyfile(thumb, paths["mp4"].with_suffix(".jpg"))
         return True
 
-    def _store_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> None:
+    def _store_clip(
+        self,
+        request: JobRequest,
+        meta: VodMetadata,
+        shown: Candidate,
+        platform: str,
+        edl: EDL,
+        paths: dict,
+        thumb: Path,
+    ) -> None:
         import shutil
 
-        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        folder = vod_cache_dir(self.config, meta.vod_id or "vod") / "clips"
         folder.mkdir(parents=True, exist_ok=True)
         key = self._clip_cache_key(request, shown, platform, edl)
         shutil.copyfile(paths["mp4"], folder / f"{key}.mp4")
-        thumb = paths["mp4"].with_suffix(".jpg")
         if thumb.is_file():
             shutil.copyfile(thumb, folder / f"{key}.jpg")
 
@@ -1141,7 +1337,7 @@ def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata
     probe = probe_media(Path(source), cfg)
     encoder = choose_encoder(cfg)
     dest = Path(mp4)
-    work = dest.parent.parent / "_work"
+    work = metadata_path.parent.parent / "_work"
     work.mkdir(parents=True, exist_ok=True)
     body = work / f"{dest.stem}_body.mp4"
     render_body(Path(source), body, edl, probe, layout, ass_path, cfg, encoder, audio_index=0, bleeps=bleep_ranges(metadata.flags))

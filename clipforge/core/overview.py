@@ -93,9 +93,18 @@ def latest_run_folder(destination: Path) -> Path | None:
     if not destination.is_dir():
         return None
     runs = [path for path in destination.iterdir() if is_run_folder(path) and not path.name.startswith("_")]
-    if not runs:
+    if runs:
+        return max(runs, key=lambda path: path.stat().st_mtime)
+    from clipforge.core.config import load_config
+    from clipforge.core.paths import cache_dir
+
+    jobs = cache_dir(load_config().paths.settings_dirname) / "jobs"
+    if not jobs.is_dir():
         return None
-    return max(runs, key=lambda path: path.stat().st_mtime)
+    cached = [path for path in jobs.iterdir() if is_run_folder(path)]
+    if not cached:
+        return None
+    return max(cached, key=lambda path: path.stat().st_mtime)
 
 
 def _read_state(run_dir: Path) -> dict[str, str]:
@@ -168,7 +177,8 @@ def load_clips(run_dir: Path, include_deleted: bool = False) -> list[OverviewCli
             mp4 = path.with_suffix(".mp4")
         clip.mp4_paths[metadata.platform] = str(mp4)
         if clip.thumb is None:
-            for thumb in (mp4.with_suffix(".jpg"), path.with_suffix(".jpg")):
+            cache_thumb = run_dir / "thumbs" / f"{mp4.stem}.jpg"
+            for thumb in (cache_thumb, mp4.with_suffix(".jpg"), path.with_suffix(".jpg")):
                 if thumb.is_file():
                     clip.thumb = str(thumb)
                     break

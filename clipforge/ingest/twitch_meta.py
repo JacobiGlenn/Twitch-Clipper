@@ -44,6 +44,14 @@ def classify_download_error(message: str) -> Exception:
                 "If your own account can already watch it, pass a cookies file and try again."
             )
         return VodUnavailableError("This VOD is missing, private, or expired. Nothing was downloaded.")
+    if "403" in lower or "forbidden" in lower:
+        return VodUnavailableError(
+            "Twitch refused that VOD. It may be private, expired, or blocked. Nothing was downloaded."
+        )
+    if "ffmpeg is not installed" in lower or "ffmpeg not found" in lower or "ffmpeg was not found" in lower:
+        return ClipForgeError(
+            "ffmpeg was not found, so that link could not be cut. Install ffmpeg and try again."
+        )
     if any(token in lower for token in ("ffmpeg", "mp4", "postprocess", "requested format", "no video")):
         return ClipForgeError(
             "That link did not come back as a video with picture and sound. Check the link and try again."
@@ -55,7 +63,15 @@ def metadata_from_info(parsed: ParsedUrl, info: dict) -> VodMetadata:
     """Map a yt-dlp info dict onto VodMetadata."""
     raw_id = str(info.get("id") or parsed.vod_id or "")
     vod_id = parsed.vod_id
-    if vod_id is None and raw_id.startswith("v") and raw_id[1:].isdigit():
+    if parsed.kind == "clip":
+        parent = str(info.get("video_id") or info.get("vod_id") or "")
+        if parent.startswith("v") and parent[1:].isdigit():
+            vod_id = parent[1:]
+        elif parent.isdigit():
+            vod_id = parent
+        else:
+            vod_id = parsed.clip_slug
+    elif vod_id is None and raw_id.startswith("v") and raw_id[1:].isdigit():
         vod_id = raw_id[1:]
     elif vod_id is None and raw_id.isdigit():
         vod_id = raw_id

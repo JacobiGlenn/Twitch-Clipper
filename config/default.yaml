@@ -400,10 +400,18 @@ scout:
   clip_s: 20
   lead_s: 4
   beam_size: 1
+  whisper_model: base
   hud_sample_s: 1.5
   measure_loudness: false
   concat_copy: true
   windows: 4
+
+output:
+  filename: "{streamer}_stream{vod_id}_{platform}{n}.mp4"
+  platform_names:
+    tiktok: TikTok
+    instagram_reels: Instagram
+    facebook_reels: Facebook
 
 lexicon:
   laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]

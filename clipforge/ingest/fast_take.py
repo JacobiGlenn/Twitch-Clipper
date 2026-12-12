@@ -89,6 +89,7 @@ def fetch_fast_take(
     *,
     count: int = 1,
     cache_dir: Path | None = None,
+    score_hud: bool = True,
 ) -> FastTake:
     """Download one fight-sized section. The rest of the VOD stays on the server."""
     progress("Listening across the VOD for a fight")
@@ -134,6 +135,7 @@ def fetch_fast_take(
             names,
             info,
             progress,
+            score_hud,
         )
     best: FastTake | None = None
     tries = hits[: max(1, scout.video_tries)]
@@ -150,7 +152,7 @@ def fetch_fast_take(
             dest.unlink(missing_ok=True)
             raise ClipForgeError("The fight download was much larger than one clip.")
         score = 0.0
-        if hud is not None:
+        if hud is not None and score_hud:
             progress("Checking the kill feed")
             if hud.sample_s != scout.hud_sample_s:
                 hud.sample_s = scout.hud_sample_s
@@ -173,7 +175,7 @@ def fetch_fast_take(
             best = take
         elif cache_dir is None:
             dest.unlink(missing_ok=True)
-        if score > 0:
+        if score > 0 or not score_hud:
             break
     if best is None:
         raise ClipForgeError("No fight could be downloaded from that VOD.")
@@ -258,9 +260,12 @@ def _stream(info: dict, *, video: bool) -> tuple[str, dict[str, str]]:
             continue
         has_video = fmt.get("vcodec") not in (None, "none")
         has_audio = fmt.get("acodec") not in (None, "none")
-        if video and has_video and (chosen is None or (fmt.get("height") or 0) > (chosen.get("height") or 0)):
+        unknown = fmt.get("vcodec") is None and fmt.get("acodec") is None
+        if video and (has_video or unknown) and (chosen is None or (fmt.get("height") or 0) > (chosen.get("height") or 0)):
             chosen = fmt
-        if not video and has_audio and not has_video and (chosen is None or (fmt.get("tbr") or 0) > (chosen.get("tbr") or 0)):
+        if not video and ((has_audio and not has_video) or unknown) and (
+            chosen is None or (fmt.get("height") or fmt.get("tbr") or 0) > (chosen.get("height") or chosen.get("tbr") or 0)
+        ):
             chosen = fmt
     if chosen is None:
         raise ClipForgeError("This VOD does not expose a stream that can be clipped.")
@@ -278,10 +283,12 @@ def streamer_names(info: dict, *extra: str | None) -> list[str]:
     return watch_names(info.get("uploader_id"), info.get("uploader"), *extra)
 
 
-def vod_cache_dir(destination: Path, vod_id: str) -> Path:
-    """Stable folder for one VOD. Reruns read this instead of listening again."""
+def vod_cache_dir(config: AppConfig, vod_id: str) -> Path:
+    """Stable folder for one VOD, outside the user's clip folder."""
+    from clipforge.core.paths import cache_dir
+
     safe = "".join(ch if ch.isalnum() else "_" for ch in vod_id) or "vod"
-    path = destination / ".clipforge" / "vod" / safe
+    path = cache_dir(config.paths.settings_dirname) / "vod" / safe
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -351,6 +358,7 @@ def _fetch_several(
     names: list[str],
     info: dict,
     progress,
+    score_hud: bool = True,
 ) -> FastTake:
     """Pull the top separate fights at the same time, then join them for selection."""
     scout = config.scout
@@ -366,19 +374,30 @@ def _fetch_several(
         raise ClipForgeError("No fight windows were far enough apart to clip.")
     progress(f"Pulling {len(chosen)} fights")
 
-    def pull(window: tuple[float, float]) -> Path:
+    def pull(window: tuple[float, float]) -> Path | None:
         start, end = window
         dest = _section_path(cache_dir, work, start, end)
-        if not dest.is_file() or dest.stat().st_size < 1000:
-            _copy_span(video_url, video_headers, start, end - start, dest, config)
-        return dest
+        try:
+            if not dest.is_file() or dest.stat().st_size < 1000:
+                _copy_span(video_url, video_headers, start, end - start, dest, config)
+            return dest
+        except ClipForgeError as exc:
+            if exc.user_message == "Cancelled.":
+                raise
+            log_event(logger(), "scout_window_failed", start=round(start, 1))
+            return None
 
     with ThreadPoolExecutor(max_workers=min(len(chosen), scout.parallel)) as pool:
-        paths = list(pool.map(pull, chosen))
+        pulled = list(pool.map(pull, chosen))
+    kept_windows = [(window, path) for window, path in zip(chosen, pulled, strict=True) if path is not None]
+    if not kept_windows:
+        raise ClipForgeError("No fight windows could be downloaded from that VOD.")
+    chosen = [window for window, _path in kept_windows]
+    paths = [path for _window, path in kept_windows]
     scored: list[tuple[float, float, Path, float]] = []
     for (start, end), path in zip(chosen, paths, strict=True):
         score = 0.0
-        if hud is not None:
+        if hud is not None and score_hud:
             score = score_hud_clip(path, hud, names[0] if names else hud.watch_name, config, names=names)
         scored.append((start, end, path, score))
     visible = [item for item in scored if item[3] > 0]

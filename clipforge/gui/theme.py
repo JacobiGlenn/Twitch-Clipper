@@ -20,6 +20,11 @@ def style_sheet() -> str:
         font-size: 15px;
     }
     QLabel#stageTitle { font-size: 28px; font-weight: 600; background: transparent; }
+    QLabel#stageChecklist {
+        color: #d9d3c7;
+        font-size: 14px;
+        line-height: 1.4;
+    }
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget, QTableWidget {
         background: #1e1c19;
         color: #f4f0e6;

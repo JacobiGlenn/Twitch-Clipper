@@ -32,6 +32,7 @@ Defaults chosen so the build could proceed. Change them in `config/` rather than
 - Multiple local files in one job run one after another, each in its own output folder.
 - `audio_track` is 1-based. Track 1 is the first audio stream.
 - Render parallelism is `min(4, cpu_count // 2)` when `jobs.parallel_renders` is 0, and at least 1.
+- Overall progress is a YAML-weighted blend of stage fractions (`progress.stage_weights`). The ETA is an EMA of throughput, hidden until `progress.eta` has enough signal, and shown as a range such as "a few minutes". Download progress watches bytes on disk from the pipeline so the ingest module can keep its own rewrite.
 - Tests force `encode.video_encoder: libx264` and `encode.preset: ultrafast`. The default config leaves encoder detection on `auto`.
 
 ## VERIFY (checked while building, 2026-12-11)

@@ -153,7 +153,9 @@ def run(
     request = JobRequest(destination=str(dest), url=url, files=files, options=options)
 
     def _print(event) -> None:
-        typer.echo(f"[{event.stage}] {event.message}")
+        overall = "" if event.overall is None else f" {event.overall:.0%}"
+        eta = f" · {event.eta_label}" if event.eta_label else ""
+        typer.echo(f"[{event.stage}{overall}] {event.message}{eta}")
 
     try:
         summary = Pipeline(config, on_event=_print).run(request, job_id=resume)

@@ -31,6 +31,10 @@ def test_link_box_is_the_way_in(tmp_path, app_config) -> None:
     assert window.confirm.windows() == [[10.0, 60.0]]
     assert window.job_view.back_button.text() == "Back"
     assert window.job_view.cancel_button.text() == "Cancel"
+    assert "Get the video" in window.job_view.checklist.text()
+    assert "Analyze" in window.job_view.checklist.text()
+    assert "Pick moments" in window.job_view.checklist.text()
+    assert "Render" in window.job_view.checklist.text()
     assert window.review.back_button.text() == "Back to progress"
     assert window.review.folder_button.text() == "Show the folder"
     window.confirm.back.emit()

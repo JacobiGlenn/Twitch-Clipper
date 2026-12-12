@@ -759,13 +759,14 @@ class Pipeline:
         watcher = threading.Thread(target=watch, name="clipforge-download-watch", daemon=True)
         watcher.start()
         try:
-            return self.downloader.download(
+            result = self.downloader.download(
                 url, dest, fmt=fmt, sections=sections, cookies=cookies, config=config, merge=merge
             )
+            on_bytes(1.0)
+            return result
         finally:
             stop.set()
             watcher.join(timeout=1.0)
-            on_bytes(1.0)
 
     def _check(self) -> None:
         if self._cancel:

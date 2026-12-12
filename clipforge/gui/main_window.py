@@ -278,7 +278,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.confirm_page)
 
     def _build_job(self) -> None:
-        self.job_view = JobView()
+        self.job_view = JobView(self.config)
         self.job_view.cancel_button.clicked.connect(self._cancel)
         self.job_view.back.connect(self._back_home)
         self.job_view.open_folder.connect(self._open_destination)
@@ -444,10 +444,7 @@ class MainWindow(QMainWindow):
 
     def _tick(self) -> None:
         elapsed = time.monotonic() - self._started
-        eta = None
-        if self.job_view.overall > 0.05:
-            eta = elapsed * (1 - self.job_view.overall) / self.job_view.overall
-        self.job_view.set_elapsed(elapsed, eta)
+        self.job_view.set_elapsed(elapsed)
 
     def _cancel(self) -> None:
         self.job_view.stage.setText("Stopping")
@@ -493,11 +490,10 @@ class MainWindow(QMainWindow):
     def _done(self, _source: str) -> None:
         self._clock.stop()
         elapsed = time.monotonic() - self._started
-        self.job_view.overall = 1.0
-        self.job_view.bar.setValue(1000)
+        self.job_view.mark_done()
         self.job_view.stage.setText("Done")
         self.job_view.detail.setText("The clips are in the folder.")
-        self.job_view.set_elapsed(elapsed, None)
+        self.job_view.set_elapsed(elapsed)
         self.job_view.cancel_button.setEnabled(False)
         if self.destination is not None:
             self.review.load_folder(self.destination)

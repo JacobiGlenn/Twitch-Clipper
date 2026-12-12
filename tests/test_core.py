@@ -23,6 +23,7 @@ def test_config_matches_yaml() -> None:
     raw = yaml.safe_load((repo_root() / "config" / "default.yaml").read_text(encoding="utf-8"))
     assert config.selection.min_score == raw["selection"]["min_score"]
     assert config.outro.duration_s == raw["outro"]["duration_s"]
+    assert config.progress.stage_weights.ingest == raw["progress"]["stage_weights"]["ingest"]
     assert config.edit.silence_trim_threshold_s == raw["edit"]["silence_trim_threshold_s"]
     assert set(config.platforms) == {"tiktok", "instagram_reels", "facebook_reels"}
     assert config.platforms["tiktok"].suffix == "TT"

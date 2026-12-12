@@ -1,0 +1,23 @@
+---
+description: ClipForge Python conventions for the local clipping pipeline
+alwaysApply: true
+---
+
+# ClipForge conventions
+
+- Python 3.11+. Type public functions. Every JSON artifact is a pydantic model.
+- Thresholds, weights, durations, sizes, and platform rules live in `config/*.yaml`. Do not hardcode them in logic.
+- `clipforge/` outside `clipforge/gui/` must not import PySide6 or `clipforge.gui`. CLI and GUI call `Pipeline`.
+- Docstrings on public functions. Log with `clipforge.core.logging` and structured fields.
+- Never log secrets, cookie contents, OAuth tokens, or raw sensitive-term matches. Terms live only in `config/sensitive_terms.yaml`. Tests use placeholders such as `badword1`.
+- No upload, posting, scheduling, or social API clients. No DRM or paywall bypass.
+
+```python
+# BAD
+if score >= 6.0:
+    logger.info("flagged %s", word)
+
+# GOOD
+if score >= config.selection.min_score:
+    log_event(logger, "sensitive_flag", kind=flag.kind, timestamp=flag.timestamp)
+```

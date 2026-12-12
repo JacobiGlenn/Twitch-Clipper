@@ -1,0 +1,20 @@
+key: instagram_reels
+suffix: IG
+min_length_s: 20
+max_length_s: 45
+hard_max_s: 90
+fit_threshold: 7
+safe_top: 220
+safe_bottom: 450
+safe_left: 60
+safe_right: 60
+caption_style: clean
+max_words_per_chunk: 5
+max_lines: 2
+hook_duration_s: 2.5
+hashtag_min: 3
+hashtag_max: 5
+hashtags: ["reels", "twitch", "livestream", "clips", "gaming"]
+post_caption_style: hook_first
+loudness_lufs: -14
+true_peak_dbtp: -1

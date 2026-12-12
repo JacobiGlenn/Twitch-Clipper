@@ -1,0 +1,40 @@
+styles:
+  pop:
+    font: "Lato"
+    font_file: "Lato-Bold.ttf"
+    size: 78
+    primary: "&H00FFFFFF"
+    highlight: "&H0000FFFF"
+    outline: "&H00000000"
+    back: "&H64000000"
+    outline_px: 6
+    shadow: 0
+    bold: true
+    box: false
+    box_alpha: "&H64"
+  clean:
+    font: "Lato"
+    font_file: "Lato-Regular.ttf"
+    size: 64
+    primary: "&H00FFFFFF"
+    highlight: "&H00C6A0FF"
+    outline: "&H00000000"
+    back: "&H32000000"
+    outline_px: 3
+    shadow: 0
+    bold: false
+    box: false
+    box_alpha: "&H32"
+  box:
+    font: "Lato"
+    font_file: "Lato-Bold.ttf"
+    size: 68
+    primary: "&H00FFFFFF"
+    highlight: "&H0000FFFF"
+    outline: "&H00000000"
+    back: "&H80000000"
+    outline_px: 0
+    shadow: 0
+    bold: true
+    box: true
+    box_alpha: "&H80"

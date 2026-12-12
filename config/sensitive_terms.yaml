@@ -1,0 +1,26 @@
+# User-editable. These placeholder tokens are not real slurs.
+# Replace them with the terms you want ClipForge to catch.
+# Matching ignores spacing, leetspeak, and repeated letters.
+# Logs record kind, time, and action. They never record the matched text.
+tiers:
+  slur:
+    action: drop_clip
+    severity: 3
+    terms: ["badword1"]
+  profanity:
+    action: mask_caption
+    severity: 2
+    terms: ["badword2"]
+  other:
+    action: review
+    severity: 1
+    terms: ["badword3"]
+leetspeak:
+  "0": "o"
+  "1": "i"
+  "3": "e"
+  "4": "a"
+  "5": "s"
+  "7": "t"
+  "@": "a"
+  "$": "s"

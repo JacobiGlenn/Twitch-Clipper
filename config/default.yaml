@@ -1,0 +1,267 @@
+version: 1
+sample_rate_hz: 10
+
+paths:
+  settings_dirname: ".clipforge"
+
+disk:
+  safety_margin_fraction: 0.15
+  min_free_bytes: 500000000
+  output_size_warn_bytes: 524288000
+  output_bits_per_sec: 12000000
+  assumed_clip_s: 30
+  assumed_clips_if_unknown: 8
+
+tools:
+  ffmpeg: null
+  ffprobe: null
+  twitch_downloader: null
+  ytdlp_format_full: "best"
+  ytdlp_format_skim_video: "160p/worst"
+  ytdlp_format_skim_audio: "Audio_Only/worstaudio/worst"
+  section_pad_s: 12
+  section_merge_gap_s: 1
+  bitrate_fallback_bps: 6000000
+
+twitch:
+  helix_videos_url: "https://api.twitch.tv/helix/videos"
+  helix_users_url: "https://api.twitch.tv/helix/users"
+  helix_token_url: "https://id.twitch.tv/oauth2/token"
+  gql_url: "https://gql.twitch.tv/gql"
+  gql_client_id: "kimne78kx3ncx6brgo4mv6wki5h1ko"
+  gql_comments_hash: "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a"
+  deep_link_template: "https://www.twitch.tv/videos/{vod_id}?t={timecode}"
+
+probe:
+  vfr_ratio_tolerance: 0.01
+
+signals:
+  mad_scale: 1.4826
+  mad_epsilon: 1.0e-6
+  baseline_window_s: 60
+  audio_window_s: 0.25
+  shout_low_hz: 2000
+  shout_high_hz: 4000
+  analysis_sample_rate: 16000
+  silence_rms_db: -45
+  speech_energy_db: -35
+  visual_sample_hz: 5
+  visual_proxy_width: 160
+  static_motion_max: 1.5
+  scene_cut_threshold: 10
+  music_flatness_max: 0.15
+  music_min_rms_db: -40
+  music_modulation_max: 0.25
+  weights:
+    audio_loudness: 1.0
+    audio_onset: 0.7
+    audio_shout: 0.9
+    audio_music: 0.0
+    chat_rate: 1.0
+    chat_burst: 0.8
+    chat_emote: 0.4
+    chat_caps: 0.2
+    transcript_excitement: 0.8
+    transcript_rate: 0.3
+    visual_motion: 0.45
+    visual_cut: 0.2
+  combo_bonus: 1.6
+  combo_window_s: 3
+  family_z_threshold: 1.4
+  peak_min_distance_s: 20
+  peak_min_z: 1.2
+
+chat:
+  lag_min_s: 3
+  lag_max_s: 8
+  lag_default_s: 5
+  lag_step_s: 0.1
+  burst_window_s: 5
+  sustained_window_s: 30
+
+selection:
+  lead_s: 8
+  lead_min_s: 5
+  lead_max_s: 10
+  payoff_tail_s: 2
+  payoff_min_s: 1
+  payoff_max_s: 3
+  hook_window_s: 3
+  min_score: 6.0
+  review_floor: 4.0
+  max_clips: null
+  overlap_iou: 0.3
+  diversity_gap_s: 60
+  diversity_penalty: 1.5
+  max_music_fraction: 0.15
+  dead_air_max_fraction: 0.45
+  static_max_fraction: 0.55
+  min_speech_fraction: 0.2
+  sentence_gap_s: 0.45
+  sensitivity: 1.0
+  clip_min_s: 20
+  clip_max_s: 60
+  needs_context_s: 60
+  loading_audio_z_max: 0.5
+  loading_speech_max: 0.05
+
+scoring:
+  weights:
+    hook: 0.25
+    payoff: 0.25
+    emotion: 0.15
+    standalone: 0.15
+    rewatch: 0.10
+    technical: 0.10
+
+categories:
+  fallback: shock_surprise
+  priority:
+    - funny
+    - clutch_skill
+    - fail_rage
+    - shock_surprise
+    - story_hot_take
+    - wholesome
+    - educational_critique
+    - chat_interaction
+    - drama_controversial
+  hashtags:
+    funny: funny
+    clutch_skill: clutch
+    fail_rage: fail
+    shock_surprise: reaction
+    story_hot_take: storytime
+    wholesome: wholesome
+    educational_critique: explained
+    chat_interaction: chat
+    drama_controversial: drama
+
+edit:
+  silence_trim_threshold_s: 0.6
+  silence_keep_s: 0.25
+  comedy_protect_s: 1.5
+  filler_cut_enabled: false
+  filler_min_confidence: 0.8
+  filler_words: ["um", "uh", "er", "ah"]
+  audio_crossfade_s: 0.03
+
+reframe:
+  default_layout: stack
+  facecam_sample_frames: 8
+  facecam_min_area_fraction: 0.02
+  facecam_max_area_fraction: 0.35
+  stack_face_height_fraction: 0.34
+  blur_sigma_px: 24
+  pan_smooth_s: 0.4
+  upscale_warn: 1.5
+  low_source_height: 720
+
+captions:
+  max_lines: 2
+  min_words_per_chunk: 3
+  max_words_per_chunk: 5
+  max_chars_per_line: 32
+  y_fraction: 0.60
+  hold_gap_s: 0.5
+
+hook:
+  words: 3
+  fallback: "Watch This Moment"
+  pop_in_s: 0.2
+  stopwords: ["the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "is", "it", "that", "this", "i", "you", "we"]
+
+sensitive:
+  mask_token: "****"
+  bleep_hz: 880
+  bleep_gain: 0.2
+  cut_pad_s: 0.05
+  cut_if_shorter_than_s: 1.2
+  slur_action: drop_clip
+  profanity_action: mask_caption
+  other_action: review
+
+outro:
+  enabled: true
+  duration_s: 3.0
+  min_s: 2.0
+  max_s: 5.0
+  fade_in_s: 0.3
+  crossfade_s: 0.25
+  audio_fade_s: 0.3
+  headline: "WATCH THE FULL STREAM"
+  subline_template: "Clipped from the VOD • {game}"
+  username_gap_px: 120
+  credit_template: "Clip from @{login} on Twitch — twitch.tv/{login}"
+  headline_px: 72
+  username_px: 68
+  subline_px: 32
+  fallback_color_top: "1a1024"
+  fallback_color_bottom: "0e0e10"
+
+encode:
+  width: 1080
+  height: 1920
+  fps: 30
+  max_fps: 60
+  crf: 18
+  preset: veryfast
+  maxrate: "12M"
+  bufsize: "24M"
+  gop_s: 2
+  pix_fmt: yuv420p
+  profile: high
+  audio_bitrate: "192k"
+  audio_rate: 48000
+  audio_channels: 2
+  loudness_lufs: -14
+  true_peak_dbtp: -1
+  loudness_lra: 11
+  loudness_tolerance_lu: 1
+  av_drift_max_s: 0.04
+  video_encoder: auto
+  hw_test_s: 1
+  black_luma_max: 12
+  caption_pixel_std_min: 8
+  caption_bright_luma: 210
+  caption_bright_min_pixels: 30
+  caption_sample_fractions: [0.2, 0.5, 0.8]
+  duration_frame_tolerance: 1.5
+
+jobs:
+  parallel_renders: 0
+
+llm:
+  provider: "off"
+  anthropic_model: "claude-sonnet-4-5"
+  anthropic_url: "https://api.anthropic.com/v1/messages"
+  openai_model: "gpt-4.1-mini"
+  openai_url: "https://api.openai.com/v1/chat/completions"
+  ollama_model: "llama3.1"
+  ollama_url: "http://127.0.0.1:11434/api/chat"
+  max_retries: 1
+  context_pad_s: 30
+
+whisper:
+  model: small
+  device: auto
+  compute_type_gpu: float16
+  compute_type_cpu: int8
+  vad_filter: true
+  language: en
+
+lexicon:
+  laughter_emotes: ["KEKW", "LUL", "LULW", "OMEGALUL", "ICANT"]
+  hype_emotes: ["POG", "POGGERS", "PogChamp", "LETSGO", "HYPERS"]
+  clip_phrases: ["clip it", "clip that", "someone clip"]
+  laughter_tokens: ["haha", "hahaha", "lol", "lmao"]
+  exclamation_tokens: ["wow", "oh", "no", "yes"]
+  rage_tokens: ["kidding", "furious", "rage"]
+  clutch_tokens: ["clutch", "insane"]
+  wholesome_tokens: ["love", "proud", "wholesome"]
+  story_tokens: ["because", "story"]
+  drama_tokens: ["drama", "controversy"]
+  educational_tokens: ["because", "reason", "explain"]
+  chat_tokens: ["chat", "guys"]
+  shock_tokens: ["what", "unreal"]
+  fail_tokens: ["fail", "oops", "died"]

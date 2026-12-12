@@ -1,0 +1,43 @@
+[project]
+name = "clipforge"
+version = "0.1.0"
+description = "Turn long stream footage into ready-to-post vertical clips. Local only."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Jacobi Glenn" }]
+dependencies = [
+  "pydantic>=2.6",
+  "PyYAML>=6",
+  "typer>=0.12",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "pyloudnorm>=0.1.1",
+  "opencv-python-headless>=4.9",
+  "Pillow>=10",
+  "yt-dlp>=2024.1.1",
+  "python-dotenv>=1.0",
+  "PySide6>=6.6",
+]
+
+[project.optional-dependencies]
+whisper = ["faster-whisper>=1.0.3"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+clipforge = "clipforge.cli:app"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["clipforge*"]
+
+[tool.setuptools.package-data]
+clipforge = ["py.typed", "select/JUDGE_PROMPT.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]

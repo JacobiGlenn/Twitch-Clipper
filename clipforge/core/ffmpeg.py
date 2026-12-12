@@ -1,0 +1,139 @@
+"""Locate ffmpeg and run it. Prefers a build that can burn ASS subtitles."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
+from clipforge.core.config import AppConfig
+from clipforge.core.errors import ClipForgeError, MissingToolError
+
+_EXTRA_FFMPEG = (
+    "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg",
+    "/usr/local/opt/ffmpeg-full/bin/ffmpeg",
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+)
+
+
+def _has_filter(binary: str, name: str) -> bool:
+    try:
+        proc = subprocess.run(
+            [binary, "-hide_banner", "-filters"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == name:
+            return True
+    return False
+
+
+@lru_cache(maxsize=8)
+def resolve_ffmpeg(explicit: str | None = None) -> str:
+    """Return an ffmpeg binary that includes the ass filter."""
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    env = os.environ.get("CLIPFORGE_FFMPEG")
+    if env:
+        candidates.append(env)
+    found = shutil.which("ffmpeg")
+    if found:
+        candidates.append(found)
+    candidates.extend(_EXTRA_FFMPEG)
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if Path(candidate).is_file() and _has_filter(candidate, "ass"):
+            return candidate
+    raise MissingToolError(
+        "ffmpeg with the ass subtitle filter was not found. "
+        "On macOS, install the ffmpeg-full formula. On Windows and Linux, install a build with libass."
+    )
+
+
+def resolve_ffprobe(ffmpeg_path: str, explicit: str | None = None) -> str:
+    """Return ffprobe next to the chosen ffmpeg, or on PATH."""
+    if explicit and Path(explicit).is_file():
+        return explicit
+    sibling = Path(ffmpeg_path).with_name("ffprobe")
+    if sibling.is_file():
+        return str(sibling)
+    found = shutil.which("ffprobe")
+    if found:
+        return found
+    raise MissingToolError("ffprobe was not found next to ffmpeg.")
+
+
+def tools(config: AppConfig) -> tuple[str, str]:
+    """Resolve ffmpeg and ffprobe using config overrides when set."""
+    ffmpeg_path = resolve_ffmpeg(config.tools.ffmpeg)
+    return ffmpeg_path, resolve_ffprobe(ffmpeg_path, config.tools.ffprobe)
+
+
+def run_ffmpeg(config: AppConfig, args: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    """Run ffmpeg. Raise ClipForgeError with the tail of stderr on failure."""
+    binary, _ = tools(config)
+    proc = subprocess.run(
+        [binary, "-y", "-hide_banner", *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip()[-2000:]
+        raise ClipForgeError(f"ffmpeg failed: {tail}")
+    return proc
+
+
+def run_ffprobe(config: AppConfig, args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run ffprobe and return the completed process."""
+    ffmpeg_path, ffprobe = tools(config)
+    del ffmpeg_path
+    proc = subprocess.run(
+        [ffprobe, "-hide_banner", *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        tail = (proc.stderr or "").strip()[-1500:]
+        raise ClipForgeError(f"ffprobe failed: {tail}")
+    return proc
+
+
+def escape_filter_path(path: Path) -> str:
+    """Escape a path for an ffmpeg filter argument."""
+    text = path.resolve().as_posix()
+    return text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+
+
+def encoder_names(config: AppConfig) -> set[str]:
+    """Return encoder names reported by ffmpeg -encoders."""
+    binary, _ = tools(config)
+    proc = subprocess.run(
+        [binary, "-hide_banner", "-encoders"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    names: set[str] = set()
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].startswith("V"):
+            names.add(parts[1])
+    return names

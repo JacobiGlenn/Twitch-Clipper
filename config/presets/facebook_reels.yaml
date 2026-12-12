@@ -1,0 +1,20 @@
+key: facebook_reels
+suffix: FB
+min_length_s: 25
+max_length_s: 60
+hard_max_s: 90
+fit_threshold: 7
+safe_top: 220
+safe_bottom: 480
+safe_left: 60
+safe_right: 60
+caption_style: clean
+max_words_per_chunk: 8
+max_lines: 2
+hook_duration_s: 3
+hashtag_min: 0
+hashtag_max: 2
+hashtags: ["twitch", "reels"]
+post_caption_style: story
+loudness_lufs: -14
+true_peak_dbtp: -1

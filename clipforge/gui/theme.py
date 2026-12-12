@@ -83,6 +83,26 @@ def style_sheet() -> str:
     }
     QPushButton#textButton:hover, QPushButton#chooseDestination:hover { color: #ffffff; }
     QPushButton#textButton:checked { color: #ff5c2a; }
+    QPushButton#starButton {
+        background: transparent;
+        color: #d9d3c7;
+        border: none;
+        font-size: 20px;
+        padding: 0;
+    }
+    QPushButton#starButton:checked { color: #ff5c2a; }
+    QPushButton#tagButton {
+        background: #1e1c19;
+        color: #d9d3c7;
+        border: 1px solid #3a362f;
+        border-radius: 10px;
+        padding: 4px 8px;
+        font-size: 13px;
+    }
+    QPushButton#tagButton:checked {
+        border-color: #ff5c2a;
+        color: #ff5c2a;
+    }
     QScrollArea { border: none; background: transparent; }
     QCheckBox { background: transparent; spacing: 8px; }
     QProgressBar {

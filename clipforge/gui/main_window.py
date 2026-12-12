@@ -30,7 +30,9 @@ from clipforge.core.models import JobOptions, JobRequest
 from clipforge.core.paths import default_files_dir
 from clipforge.core.settings import load_settings, save_settings
 from clipforge.gui.confirm_view import ConfirmView
+from clipforge.feedback.store import FeedbackStore
 from clipforge.gui.drop_zone import DropZone
+from clipforge.gui.feedback_review import FeedbackReviewView
 from clipforge.gui.job_view import JobView
 from clipforge.gui.options_panel import OptionsPanel
 from clipforge.gui.review_view import ReviewView
@@ -178,6 +180,11 @@ class MainWindow(QMainWindow):
         self.review.back.connect(lambda: self.stack.setCurrentWidget(self.job_page))
         self.review_page = self.review
         self.stack.addWidget(self.review_page)
+        self.feedback_review = FeedbackReviewView(config)
+        self.feedback_review.back.connect(self._back_home)
+        self.feedback_review_page = self.feedback_review
+        self.stack.addWidget(self.feedback_review_page)
+        self._refresh_feedback_prompt()
         if not skip_wizard:
             settings = load_settings(config)
             self.set_destination(Path(settings.destination) if settings.destination else default_files_dir())
@@ -217,6 +224,13 @@ class MainWindow(QMainWindow):
         self.watch.setObjectName("textButton")
         self.watch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.watch.hide()
+        self.review_ratings = QPushButton("Review ratings")
+        self.review_ratings.setObjectName("textButton")
+        self.review_ratings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.feedback_prompt = QLabel("Time to review your feedback.")
+        self.feedback_prompt.setObjectName("hint")
+        self.feedback_prompt.setWordWrap(True)
+        self.feedback_prompt.hide()
         self.path_chip = QLabel("Saves to Files")
         self.path_chip.setObjectName("destinationChip")
         self.path_chip.setMinimumWidth(280)
@@ -246,6 +260,8 @@ class MainWindow(QMainWindow):
         col.addWidget(self.link_input)
         col.addWidget(self.start)
         col.addWidget(self.watch)
+        col.addWidget(self.review_ratings)
+        col.addWidget(self.feedback_prompt)
         col.addLayout(dest_row)
         col.addWidget(self.space_label)
         col.addWidget(self.file_button)
@@ -267,6 +283,7 @@ class MainWindow(QMainWindow):
         self.more.toggled.connect(self.options.setVisible)
         self.start.clicked.connect(self._continue)
         self.watch.clicked.connect(self._show_progress)
+        self.review_ratings.clicked.connect(self._show_feedback_review)
         self.home_page = self._scroll(page)
         self.stack.addWidget(self.home_page)
 
@@ -367,10 +384,20 @@ class MainWindow(QMainWindow):
 
     def _back_home(self) -> None:
         self._preview_token += 1
+        self._refresh_feedback_prompt()
         self.stack.setCurrentWidget(self.home_page)
 
     def _show_progress(self) -> None:
         self.stack.setCurrentWidget(self.job_page)
+
+    def _show_feedback_review(self) -> None:
+        self.feedback_review.refresh()
+        self.feedback_prompt.hide()
+        self.stack.setCurrentWidget(self.feedback_review_page)
+
+    def _refresh_feedback_prompt(self) -> None:
+        due = FeedbackStore(self.config).due_for_review()
+        self.feedback_prompt.setVisible(due)
 
     def _show_review(self) -> None:
         if self.destination is not None:

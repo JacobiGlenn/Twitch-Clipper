@@ -78,6 +78,23 @@ def setup(
     typer.echo(path)
 
 
+feedback_app = typer.Typer(help="Clip ratings stored in the app data folder.")
+app.add_typer(feedback_app, name="feedback")
+
+
+@feedback_app.command("report")
+def feedback_report(
+    days: int | None = typer.Option(None, "--days", help="How many days of ratings to include. Default is the YAML window."),
+) -> None:
+    """Summarize recent clip ratings and suggest config changes."""
+    from clipforge.feedback.report import build_report, format_report
+    from clipforge.feedback.store import FeedbackStore
+
+    config = load_config()
+    report = build_report(FeedbackStore(config), days)
+    typer.echo(format_report(report))
+
+
 @app.command("gui")
 def gui() -> None:
     """Open the desktop window."""

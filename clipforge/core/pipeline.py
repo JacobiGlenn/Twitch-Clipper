@@ -1337,7 +1337,7 @@ def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata
     probe = probe_media(Path(source), cfg)
     encoder = choose_encoder(cfg)
     dest = Path(mp4)
-    work = dest.parent.parent / "_work"
+    work = metadata_path.parent.parent / "_work"
     work.mkdir(parents=True, exist_ok=True)
     body = work / f"{dest.stem}_body.mp4"
     render_body(Path(source), body, edl, probe, layout, ass_path, cfg, encoder, audio_index=0, bleeps=bleep_ranges(metadata.flags))

@@ -83,7 +83,7 @@ def tools(config: AppConfig) -> tuple[str, str]:
     return ffmpeg_path, resolve_ffprobe(ffmpeg_path, config.tools.ffprobe)
 
 
-_running: list[subprocess.Popen[str]] = []
+_running: list[subprocess.Popen] = []
 _running_lock = threading.Lock()
 
 
@@ -123,6 +123,34 @@ def run_ffmpeg(config: AppConfig, args: list[str], *, timeout: float | None = No
             raise ClipForgeError("Cancelled.")
         raise ClipForgeError(f"ffmpeg failed: {tail}")
     return subprocess.CompletedProcess(proc.args, proc.returncode or 0, stdout, stderr)
+
+
+def run_ffmpeg_bytes(config: AppConfig, args: list[str], *, timeout: float | None = None) -> bytes:
+    """Run ffmpeg and return stdout bytes. Used for raw video frames."""
+    binary, _ = tools(config)
+    proc = subprocess.Popen(
+        [binary, "-y", "-hide_banner", *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    with _running_lock:
+        _running.append(proc)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        stdout, stderr = proc.communicate()
+        raise ClipForgeError("ffmpeg took too long and was stopped.") from None
+    finally:
+        with _running_lock:
+            if proc in _running:
+                _running.remove(proc)
+    if proc.returncode != 0:
+        if proc.returncode < 0:
+            raise ClipForgeError("Cancelled.")
+        tail = (stderr or b"").decode("utf-8", "replace").strip()[-500:]
+        raise ClipForgeError(f"ffmpeg failed: {tail}")
+    return stdout or b""
 
 
 def run_ffprobe(config: AppConfig, args: list[str]) -> subprocess.CompletedProcess[str]:

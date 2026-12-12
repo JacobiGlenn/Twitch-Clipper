@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -38,10 +39,26 @@ def measure(path: Path, config: AppConfig) -> dict[str, str]:
     }
 
 
+def usable_measurement(measured: dict[str, str] | None) -> dict[str, str] | None:
+    """Drop a loudnorm reading that ffmpeg will reject, including a silent -inf pass."""
+    if not measured:
+        return None
+    try:
+        values = [float(measured[key]) for key in ("measured_I", "measured_TP", "measured_LRA", "measured_thresh", "offset")]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(value) for value in values):
+        return None
+    if not -99.0 <= values[0] <= 0.0:
+        return None
+    return measured
+
+
 def loudnorm_filter(config: AppConfig, measured: dict[str, str] | None = None) -> str:
     """Second-pass filter when measured values exist, otherwise a single pass."""
     enc = config.encode
     base = f"loudnorm=I={enc.loudness_lufs}:TP={enc.true_peak_dbtp}:LRA={enc.loudness_lra}"
+    measured = usable_measurement(measured)
     if not measured:
         return base
     return (

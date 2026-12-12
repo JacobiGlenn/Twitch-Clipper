@@ -34,7 +34,7 @@ from clipforge.core.models import (
 from clipforge.core.util import file_signature, sha1_text
 from clipforge.edit.captions import chunk_words, write_ass, write_srt
 from clipforge.edit.deadair import silence_spans, trim_cuts
-from clipforge.edit.edl import make_edl, shift_edl
+from clipforge.edit.edl import guard_window, make_edl, shift_edl
 from clipforge.edit.facecam import detect_facecam, load_profile
 from clipforge.edit.outro import render_card
 from clipforge.edit.reframe import choose_layout
@@ -56,6 +56,7 @@ from clipforge.select.candidates import length_bounds, select_candidates
 from clipforge.select.llm import judge_json, make_client
 from clipforge.signals.audio import analyze_audio
 from clipforge.signals.fights import apply_game, favor_fights, strongest_spans
+from clipforge.signals.hud import score_hud_clip
 from clipforge.signals.chat_signals import chat_series, estimate_lag, shift_earlier
 from clipforge.signals.fuse import combo_series, fuse, pick_peaks
 from clipforge.signals.series import hold_resample, robust_z, samples_for, to_series
@@ -74,6 +75,11 @@ class Pipeline:
         self.bus = EventBus(on_event)
         self.downloader = downloader or YtDlpDownloader()
         self._cancel = False
+        self._vod_shift = 0.0
+        self._preset_hud = 0.0
+        self._hud_already = False
+        self._render_retried = False
+        self._watch_names: list[str] = []
 
     def cancel(self) -> None:
         """Ask the current run to stop between stages."""
@@ -133,10 +139,18 @@ class Pipeline:
         cfg = apply_game(self.config, options.game)
         if options.sensitivity is not None:
             cfg.selection.sensitivity = options.sensitivity
-        if options.max_clips is not None:
+        if options.test_one:
+            cfg.selection.max_clips = 3
+            cfg.selection.max_transcript_spans = 3
+        elif options.max_clips is not None:
             cfg.selection.max_clips = options.max_clips
         if options.filler_cut is not None:
             cfg.edit.filler_cut_enabled = options.filler_cut
+        self._vod_shift = 0.0
+        self._preset_hud = 0.0
+        self._hud_already = False
+        self._render_retried = False
+        self._watch_names = []
 
         t0 = time.monotonic()
         self._emit(job_id, "ingest", "Reading the source", 0.1)
@@ -201,6 +215,7 @@ class Pipeline:
             layout = choose_layout(probe, facecam, cfg, options.layout or profile.layout)
             for task in tasks:
                 task["layout"] = layout
+        tasks = self._keep_visible_fights(tasks, options, cfg, job_id)
         self._emit(job_id, "edit", f"Editing {len(tasks)} clips", 1.0)
         workers = cfg.jobs.parallel_renders or max(1, min(4, (os.cpu_count() or 2) // 2))
 
@@ -224,6 +239,8 @@ class Pipeline:
                     _collect(future.result())
         stage_times["render"] = time.monotonic() - t0
         self._write_review(review, run_dir)
+        if self._vod_shift and meta.duration_s:
+            duration = meta.duration_s
         summary = RunSummary(
             job_id=job_id,
             source=meta.url or str(media_path),
@@ -274,6 +291,95 @@ class Pipeline:
             (work / f"edl_{task['candidate'].clip_id}.json").write_text(task["edl"].model_dump_json(indent=2) + "\n", encoding="utf-8")
         return probe_media(Path(tasks[0]["media"]), cfg)
 
+    def _keep_visible_fights(self, tasks: list[dict], options, cfg: AppConfig, job_id: str) -> list[dict]:
+        """Prefer a stacked kill feed, a cluster of red minimap dots, or the watched name."""
+        profile = cfg.games.get(options.game or "")
+        hud = profile.hud if profile is not None else None
+        if self._hud_already and tasks:
+            for task in tasks:
+                task["hud_score"] = self._preset_hud
+            tasks = sorted(tasks, key=lambda item: item["candidate"].score, reverse=True)
+            if self._preset_hud > 0:
+                self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
+            else:
+                self._emit(job_id, "select", "No stacked kill feed in these looks. Using the loudest fight.", 1.0)
+            if options.test_one:
+                tasks = tasks[:1]
+            return tasks
+        if hud is not None and tasks:
+            from clipforge.signals.hud import watch_names
+
+            name = (self._watch_names or watch_names(options.streamer_login, hud.watch_name) or [""])[0]
+            extra_names = self._watch_names or watch_names(options.streamer_login, hud.watch_name)
+            for task in tasks:
+                edl = task["edl"]
+                if task.get("time_offset") is not None:
+                    start, end = 0.0, None
+                else:
+                    start, end = float(edl.source_start), float(edl.source_end)
+                task["hud_score"] = score_hud_clip(
+                    Path(task["media"]), hud, name, cfg, start_s=start, end_s=end, names=extra_names
+                )
+            ranked = sorted(tasks, key=lambda item: (item["hud_score"], item["candidate"].score), reverse=True)
+            visible = [item for item in ranked if item["hud_score"] > 0]
+            tasks = visible or ranked
+            best = tasks[0]["hud_score"] if tasks else 0
+            if best > 0:
+                self._emit(job_id, "select", "Kill feed or minimap shows a fight", 1.0)
+            else:
+                self._emit(job_id, "select", "No stacked kill feed in these looks. Using the loudest fight.", 1.0)
+        if options.test_one:
+            tasks = tasks[:1]
+        return tasks
+
+    def _ingest_fast(self, request: JobRequest, source: str, parsed, cfg: AppConfig, warnings: list[str]):
+        """One fight: short listening windows, then a single picture. The rest of the VOD is not downloaded."""
+        from clipforge.ingest.fast_take import fetch_fast_take, streamer_names
+        from clipforge.signals.hud import watch_names
+
+        cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
+        profile = cfg.games.get(request.options.game or "")
+        hud = profile.hud if profile is not None else None
+        watch = hud.watch_name if hud is not None else ""
+        work = Path(request.destination) / "_incoming"
+        work.mkdir(parents=True, exist_ok=True)
+        needed = estimate_bytes(cfg.scout.clip_s, cfg.tools.bitrate_fallback_bps, cfg, clips=1)
+        ensure_free_space(Path(request.destination), needed, cfg, full_download=False)
+        cfg.whisper.beam_size = cfg.scout.beam_size
+        cfg.encode.measure_loudness = cfg.scout.measure_loudness
+        cfg.encode.concat_copy = cfg.scout.concat_copy
+        cfg.selection.transcript_pad_s = max(cfg.selection.transcript_pad_s, cfg.scout.clip_s)
+        cfg.selection.max_transcript_spans = 1
+
+        def progress(message: str) -> None:
+            self._emit("ingest", "ingest", message, 0.45)
+
+        take = fetch_fast_take(
+            self.downloader,
+            source,
+            work,
+            cfg,
+            cookies,
+            hud,
+            watch_names(request.options.streamer_login, watch),
+            progress,
+        )
+        self._vod_shift = take.offset_s
+        self._preset_hud = take.hud_score
+        self._hud_already = True
+        media = Path(take.path)
+        probe = probe_media(media, cfg)
+        warnings.extend(probe.warnings)
+        warnings.append("Chat is skipped for the one-clip test.")
+        meta = metadata_from_info(parsed, take.info)
+        self._watch_names = streamer_names(take.info, request.options.streamer_login, watch)
+        if request.options.streamer_login:
+            meta.login = request.options.streamer_login
+        saved = 0
+        if meta.duration_s:
+            saved = max(0, estimate_bytes(meta.duration_s, cfg.tools.bitrate_fallback_bps, cfg, clips=0) - take.bytes_written)
+        return meta, media, probe, ChatLog(source="none"), take.bytes_written, saved
+
     def _ingest(self, request: JobRequest, source: str, cfg: AppConfig, warnings: list[str]):
         path = Path(source)
         if path.is_file():
@@ -290,6 +396,8 @@ class Pipeline:
             )
             return meta, path, probe, chat, 0, 0
         parsed = parse_twitch_url(source)
+        if request.options.test_one and request.options.mode != "full_download":
+            return self._ingest_fast(request, source, parsed, cfg, warnings)
         cookies = Path(request.options.cookies_file) if request.options.cookies_file else None
         meta = fetch_helix(parsed, cfg)
         info = None
@@ -339,6 +447,9 @@ class Pipeline:
         return meta, media, probe, chat, result.bytes_written, saved
 
     def _chat(self, vod_id: str | None, request: JobRequest, cfg: AppConfig, warnings: list[str]) -> ChatLog:
+        if request.options.test_one and not request.options.chat_path:
+            warnings.append("Chat is skipped for the one-clip test.")
+            return ChatLog(source="none")
         if request.options.chat_path:
             return load_chat(Path(request.options.chat_path), request.options.chat_offset_s)
         if vod_id:
@@ -518,7 +629,7 @@ class Pipeline:
         for flag in flags:
             if flag.action_taken == "cut":
                 cuts.extend(cut_ranges([flag], cfg))
-        edl = make_edl(candidate.start, candidate.end, candidate.punchline_ts, cuts)
+        edl = guard_window(candidate.start, candidate.end, candidate.punchline_ts, cuts)
         remapped = remap_words(words, edl)
         output_flags = []
         for flag in flags:
@@ -562,8 +673,17 @@ class Pipeline:
             folder = run_dir / platform
             from clipforge.output.metadata import build_metadata, write_clip_files
 
+            shown = candidate
+            if self._vod_shift:
+                shown = candidate.model_copy(
+                    update={
+                        "start": candidate.start + self._vod_shift,
+                        "end": candidate.end + self._vod_shift,
+                        "punchline_ts": candidate.punchline_ts + self._vod_shift,
+                    }
+                )
             metadata = build_metadata(
-                candidate,
+                shown,
                 platform,
                 meta,
                 cfg,
@@ -609,7 +729,16 @@ class Pipeline:
                 body.replace(paths["mp4"])
             problems = validate_output(paths["mp4"], cfg, preset, body_s=edl.duration_s, outro_s=outro_s)
             if problems:
-                raise ValidationFailed("; ".join(problems))
+                text = "; ".join(problems)
+                fast = (not cfg.encode.measure_loudness) or cfg.encode.concat_copy
+                fixable = any(token in text for token in ("loudness", "duration", "drift", "fps"))
+                if fast and fixable and not self._render_retried:
+                    self._render_retried = True
+                    cfg.encode.measure_loudness = True
+                    cfg.encode.concat_copy = False
+                    log_event(logger(), "render_retry")
+                    return self._render_one(task, request, meta, cfg, encoder, platforms, outro_s, run_dir)
+                raise ValidationFailed(text)
             thumb = paths["mp4"].with_suffix(".jpg")
             punch = source_to_output(candidate.punchline_ts - float(task.get("time_offset") or 0), edl) or 0.5
             run_ffmpeg(cfg, ["-ss", f"{max(0.1, punch):.3f}", "-i", str(paths["mp4"]), "-frames:v", "1", str(thumb)])

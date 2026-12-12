@@ -251,6 +251,8 @@ class EncodeConfig(_Strict):
     caption_bright_min_pixels: int
     caption_sample_fractions: list[float]
     duration_frame_tolerance: float
+    measure_loudness: bool = True
+    concat_copy: bool = False
 
 
 class JobsConfig(_Strict):
@@ -276,6 +278,30 @@ class WhisperConfig(_Strict):
     compute_type_cpu: str
     vad_filter: bool
     language: str
+    beam_size: int = 5
+
+
+class HudRegion(_Strict):
+    """A rectangle as fractions of the frame. 0,0 is the top left."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class HudConfig(_Strict):
+    """Where the kill feed and minimap sit, and how many marks count as a fight."""
+
+    kill_feed: HudRegion
+    minimap: HudRegion
+    sample_s: float = 0.5
+    kill_rows_min: int = 2
+    red_dots_min: int = 2
+    red_area_min: float = 0.0015
+    red_area_max: float = 0.05
+    name_bonus: float = 6
+    watch_name: str = ""
 
 
 class GameProfile(_Strict):
@@ -298,6 +324,24 @@ class GameProfile(_Strict):
     hook_fallback: str | None = None
     favor_fights: bool = False
     weights: dict[str, float] = Field(default_factory=dict)
+    hud: HudConfig | None = None
+    caption_y_fraction: float | None = None
+
+
+class ScoutConfig(_Strict):
+    """How a one-clip run listens before it downloads a picture."""
+
+    probes: int = 20
+    window_s: float = 14
+    edge_s: float = 40
+    parallel: int = 10
+    video_tries: int = 2
+    clip_s: float = 20
+    lead_s: float = 4
+    beam_size: int = 1
+    hud_sample_s: float = 1.5
+    measure_loudness: bool = False
+    concat_copy: bool = True
 
 
 class LexiconConfig(_Strict):
@@ -401,6 +445,7 @@ class AppConfig(_Strict):
     whisper: WhisperConfig
     lexicon: LexiconConfig
     games: dict[str, GameProfile] = Field(default_factory=dict)
+    scout: ScoutConfig = Field(default_factory=ScoutConfig)
     platforms: dict[str, PlatformPreset]
     caption_styles: dict[str, CaptionStyle]
     sensitive_terms: SensitiveTerms = Field(default_factory=lambda: SensitiveTerms(tiers={}, leetspeak={}))

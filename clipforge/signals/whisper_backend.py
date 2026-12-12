@@ -48,11 +48,15 @@ def transcribe(audio_path: Path, config: AppConfig, spans: list[tuple[float, flo
     for start, end in ranges:
         piece = audio_path if spans is None else _cut(audio_path, start, end, config)
         offset = 0.0 if spans is None else start
+        beam = max(1, int(config.whisper.beam_size))
         segments, _info = model.transcribe(
             str(piece),
             word_timestamps=True,
             vad_filter=config.whisper.vad_filter,
             language=config.whisper.language,
+            beam_size=beam,
+            best_of=1 if beam == 1 else 5,
+            condition_on_previous_text=beam > 1,
         )
         for segment in segments:
             for word in segment.words or []:

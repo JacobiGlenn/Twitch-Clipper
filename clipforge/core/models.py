@@ -192,6 +192,7 @@ class JobOptions(BaseModel):
     streamer_login: str | None = None
     focus_windows: list[list[float]] = Field(default_factory=list)
     game: str = "general"
+    test_one: bool = False
 
 
 class JobRequest(BaseModel):

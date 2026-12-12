@@ -713,6 +713,26 @@ class Pipeline:
             work = run_dir / "_work"
             work.mkdir(parents=True, exist_ok=True)
             body = work / f"{paths['mp4'].stem}_body.mp4"
+            reused = self._reuse_clip(request, meta, shown, platform, edl, paths)
+            if reused:
+                thumb = paths["mp4"].with_suffix(".jpg")
+                thumbs[(candidate.clip_id, platform)] = thumb.name
+                metadata.files = {key: str(path) for key, path in paths.items()}
+                metadata.files["source"] = str(task["media"])
+                paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                rendered.append(metadata)
+                self._emit(
+                    meta.vod_id or meta.login,
+                    "render",
+                    f"Rendered {paths['mp4'].name}",
+                    0.8,
+                    kind="clip_ready",
+                    file=str(paths["mp4"]),
+                    thumb=str(thumb),
+                    clip_id=candidate.clip_id,
+                    start_s=shown.start,
+                )
+                continue
             render_body(
                 task["media"],
                 body,
@@ -761,6 +781,7 @@ class Pipeline:
             metadata.files["edl"] = str(work / f"edl_{candidate.clip_id}.json")
             metadata.files["layout"] = str(work / f"layout_{candidate.clip_id}.json")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            self._store_clip(request, meta, shown, platform, edl, paths)
             rendered.append(metadata)
             self._emit(
                 meta.vod_id or meta.login,
@@ -786,6 +807,34 @@ class Pipeline:
             return 0.0
         duration = options.outro_duration_s if options.outro_duration_s is not None else self.config.outro.duration_s
         return float(min(self.config.outro.max_s, max(self.config.outro.min_s, duration)))
+
+    def _clip_cache_key(self, request: JobRequest, shown: Candidate, platform: str, edl: EDL) -> str:
+        return sha1_text(f"{shown.start:.2f}", platform, request.options.model_dump_json(), f"{edl.duration_s:.2f}")[:16]
+
+    def _reuse_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> bool:
+        """Copy a clip this VOD already rendered. A changed option misses the cache."""
+        import shutil
+
+        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        key = self._clip_cache_key(request, shown, platform, edl)
+        source = folder / f"{key}.mp4"
+        thumb = folder / f"{key}.jpg"
+        if not source.is_file() or source.stat().st_size < 1000 or not thumb.is_file():
+            return False
+        shutil.copyfile(source, paths["mp4"])
+        shutil.copyfile(thumb, paths["mp4"].with_suffix(".jpg"))
+        return True
+
+    def _store_clip(self, request: JobRequest, meta: VodMetadata, shown: Candidate, platform: str, edl: EDL, paths: dict) -> None:
+        import shutil
+
+        folder = Path(request.destination) / ".clipforge" / "vod" / (meta.vod_id or "vod") / "clips"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = self._clip_cache_key(request, shown, platform, edl)
+        shutil.copyfile(paths["mp4"], folder / f"{key}.mp4")
+        thumb = paths["mp4"].with_suffix(".jpg")
+        if thumb.is_file():
+            shutil.copyfile(thumb, folder / f"{key}.jpg")
 
     def _in_focus(self, peak: float, windows: list[list[float]]) -> bool:
         """True when a local peak falls inside one of the user's VOD ranges."""

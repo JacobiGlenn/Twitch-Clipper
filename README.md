@@ -1,2 +1,65 @@
-# Twitch Clipper
-Service that takes a Twitch VOD and turns it into marketable clips for YouTube, Facebook, Instagrahm, Tik Tok, Etc...
+# ClipForge
+
+ClipForge turns a long Twitch VOD, or a local video, into short vertical clips for TikTok, Instagram Reels, and Facebook Reels. It runs on your machine. It does not upload, post, or schedule anything.
+
+Each clip is 1080×1920 with cuts, word-by-word captions, a three-word hook, and a 2–5 second outro that credits the streamer. The destination folder also gets sidecar subtitles, post captions, per-clip metadata, and a report.
+
+Music detection is a heuristic. It cannot guarantee that copyrighted music was caught. Review every file before you post it. Clip your own content, or content you have permission to repost. Each clip records the source, the streamer, the timestamps, and a Twitch deep link when the source is a VOD.
+
+## Install
+
+Python 3.11 or newer, and ffmpeg built with libass (the `ass` filter). On macOS the Homebrew `ffmpeg` formula is not enough; install `ffmpeg-full` and leave it on `PATH`, or set `CLIPFORGE_FFMPEG` to that binary.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+Optional speech-to-text:
+
+```bash
+pip install -e ".[whisper]"
+```
+
+Without that extra, pass a transcript JSON (`--transcript`) or the run stops with a clear message. Copy `.env.example` to `.env` if you want Twitch Helix metadata or an LLM judge. The app works with neither.
+
+Put the official Twitch glyph at `assets/brand/twitch_glyph.png` if you want it on the outro. Do not redraw or recolor it. If the file is missing, the card uses a text wordmark.
+
+## Desktop
+
+```bash
+clipforge gui
+```
+
+The first control is **Choose destination folder**. The drop zone stays off until that folder is set and writable. Then drop a `twitch.tv/videos/<id>` link or a video file, set the streamer login for local files, and press Start.
+
+## Command line
+
+```bash
+clipforge --help
+clipforge doctor
+clipforge run ./video.mp4 --dest ~/Clips --streamer yourlogin --mode local_analysis --transcript ./transcript.json --chat ./chat.json
+```
+
+Modes are `smart_skim` (default), `full_download`, and `local_analysis`. Platforms default to all three. `--llm off` is the default; heuristics score every moment. A cookies file is only for VODs your own account can already watch. Subscriber-only, private, and expired VODs fail with a short message.
+
+## Output
+
+```text
+<destination>/<streamer>_<vodId>_<date>/
+  tiktok/  instagram_reels/  facebook_reels/
+  _review/  _work/
+  index.csv  report.md  report.html  run_summary.json
+```
+
+The same clip id is used in every platform folder. Filenames look like `001_s8.6_funny_watch-this-moment_TT.mp4`.
+
+## Develop
+
+```bash
+pytest
+clipforge --help
+```
+
+Thresholds, weights, and platform limits live in `config/`. See `docs/PLAN.md`, `docs/ASSUMPTIONS.md`, and `docs/LICENSES.md`.

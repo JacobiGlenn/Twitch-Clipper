@@ -226,12 +226,13 @@ overview:
   trash_keep_s: 259200
   day_s: 86400
   hour_s: 3600
-  card_width: 196
-  thumb_width: 172
-  thumb_height: 306
-  grid_gap: 14
+  card_width: 220
+  thumb_width: 148
+  thumb_height: 220
+  grid_gap: 12
   score_decimals: 1
   preview_caption_words: 4
+  stack_below_px: 1000
   platform_labels:
     tiktok: TikTok
     instagram_reels: Reels

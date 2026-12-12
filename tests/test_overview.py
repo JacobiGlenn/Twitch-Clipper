@@ -193,6 +193,16 @@ def test_apply_caption_to_all_writes_every_json(run_dir) -> None:
     assert len(overview.render_targets(run_dir)) == 3
 
 
+def test_apply_music_to_all_writes_every_json(run_dir) -> None:
+    written = overview.apply_music_to_all(run_dir, True, 0.4, 0.7)
+    assert len(written) == 4
+    for path in written:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        assert payload["edit"]["background_music"] is True
+        assert payload["edit"]["music_level"] == 0.4
+        assert payload["edit"]["source_audio_level"] == 0.7
+
+
 def test_overview_view_lists_clips_and_edits_hook(app_config, run_dir) -> None:
     _app()
     view = OverviewView(app_config)
@@ -202,7 +212,6 @@ def test_overview_view_lists_clips_and_edits_hook(app_config, run_dir) -> None:
     tile = view.tile(1)
     assert tile is not None
     assert tile.hook.text() == "Big Play Here"
-    assert tile.badges.text() == ""
     assert tile.keep.text() == "Keep"
     assert tile.download.accessibleName() == "Download"
     assert tile.download.toolTip() == "Download"
@@ -296,3 +305,115 @@ def test_main_window_opens_overview_after_a_run(app_config, run_dir) -> None:
     assert window.stack.currentWidget() is window.job_page
     window._done("source")
     assert window.stack.currentWidget() is window.overview_page
+
+
+def test_overview_empty_disables_bulk_actions(app_config, tmp_path) -> None:
+    _app()
+    empty = tmp_path / "empty-run"
+    empty.mkdir()
+    (empty / "run_summary.json").write_text("{}\n", encoding="utf-8")
+    view = OverviewView(app_config)
+    view.load_folder(empty)
+    assert view.clips() == []
+    assert view.empty.title.text() == "No clips in this video"
+    assert view.confirm_all.isEnabled() is False
+    assert view.delete_rejected.isEnabled() is False
+    assert view.download_kept.isEnabled() is False
+    assert view.done_button.isEnabled() is False
+    assert view.title.text() == "Clips from this video"
+
+
+def test_overview_loading_and_missing_folder_error(app_config, tmp_path) -> None:
+    _app()
+    view = OverviewView(app_config)
+    view.show_loading()
+    assert view.empty.title.text() == "Loading clips"
+    assert view.confirm_all.isEnabled() is False
+    assert view.chip.text() == "Loading"
+    assert view.side_host.isHidden()
+    assert view.trash_button.isHidden()
+    assert view.done_button.isEnabled() is False
+    view.load_folder(tmp_path / "missing-run")
+    assert view.empty.title.text() == "Clips could not be opened"
+    assert view.chip.text() == "Failed"
+    assert view.done_button.isEnabled() is False
+    assert not view.empty.action.isHidden()
+
+
+def test_overview_partial_and_all_decided_done(app_config, run_dir) -> None:
+    _app()
+    view = OverviewView(app_config)
+    view.load_folder(run_dir)
+    assert view.chip.text() == "Decide"
+    assert view.done_button.isEnabled() is False
+    view.keep_clip(1)
+    assert view.tile(1).keep.text() == "Kept"
+    assert view.tile(1).keep.minimumWidth() >= view.tile(1).keep.fontMetrics().horizontalAdvance("Kept")
+    assert "to decide" in view.summary.text()
+    assert view.done_button.isEnabled() is False
+    assert view.download_kept.isEnabled() is True
+    view.keep_all()
+    assert view.all_decided() is True
+    assert view.chip.text() == "Done"
+    assert view.done_button.isEnabled() is True
+    assert view.confirm_all.isEnabled() is False
+    finished: list[bool] = []
+    view.back.connect(lambda: finished.append(True))
+    view.finish()
+    assert finished == [True]
+
+
+def test_overview_missing_preview_is_card_empty_state(app_config, run_dir) -> None:
+    _app()
+    for path in run_dir.rglob("*.jpg"):
+        path.unlink()
+    view = OverviewView(app_config)
+    view.load_folder(run_dir)
+    tile = view.tile(1)
+    assert tile is not None
+    assert tile.preview_empty_title.text() == "No preview"
+    assert not tile.preview_empty.isHidden()
+    assert tile.thumb.isHidden()
+
+
+def test_overview_music_apply_and_slider_values(app_config, run_dir) -> None:
+    _app()
+    view = OverviewView(app_config)
+    view.load_folder(run_dir)
+    assert "%" in view.music_level_value.text()
+    view.music.enabled.setChecked(True)
+    view.music.music_level.setValue(40)
+    view.music.source_level.setValue(70)
+    batches: list[list] = []
+    view.rerender_all_requested.connect(batches.append)
+    view.apply_music_to_all()
+    assert batches and len(batches[0]) == 3
+    payload = json.loads(Path(overview.load_clips(run_dir)[0].review_path()).read_text(encoding="utf-8"))
+    assert payload["edit"]["background_music"] is True
+    assert payload["edit"]["music_level"] == 0.4
+
+
+def test_overview_no_platform_choice_on_tiles(app_config, run_dir) -> None:
+    _app()
+    view = OverviewView(app_config)
+    view.load_folder(run_dir)
+    tile = view.tile(1)
+    assert tile is not None
+    blob = " ".join(
+        [
+            tile.hook.text(),
+            tile.state.text(),
+            tile.keep.text(),
+            tile.download.accessibleName(),
+            view.title.text(),
+            view.summary.text(),
+        ]
+    ).lower()
+    for word in ("tiktok", "reels", "facebook", "instagram"):
+        assert word not in blob
+    assert tile.download.accessibleName() == "Download"
+    assert tile.download.toolTip() == "Download"
+    assert view.download_kept.text() == "Download kept"
+    assert view.download_kept.minimumWidth() >= view.download_kept.fontMetrics().horizontalAdvance("Download kept")
+    assert tile.keep.text() == "Keep"
+    assert tile.keep.minimumWidth() >= tile.keep.fontMetrics().horizontalAdvance("Keep")

@@ -112,6 +112,16 @@ def style_sheet() -> str:
         max-height: 8px;
     }
     QProgressBar::chunk { background: #ff5c2a; border-radius: 6px; }
+    QFrame#clipTile {
+        background: #1e1c19;
+        border: 1px solid #3a362f;
+        border-radius: 12px;
+    }
+    QFrame#clipTile[selected="true"] { border-color: #ff5c2a; }
+    QLabel#clipThumb { background: #0d0c0b; border-radius: 8px; color: #a39e93; }
+    QLabel#clipScore { font-weight: 600; font-size: 16px; }
+    QLabel#clipBadges { color: #d9d3c7; font-size: 13px; }
+    QLineEdit#hookEdit { font-weight: 600; padding: 6px 8px; }
     QLabel#dropZone {
         background: #1e1c19;
         color: #a39e93;

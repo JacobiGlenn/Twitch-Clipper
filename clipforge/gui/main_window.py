@@ -237,6 +237,9 @@ class MainWindow(QMainWindow):
         self.review_ratings = QPushButton("Review ratings")
         self.review_ratings.setObjectName("textButton")
         self.review_ratings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.about = QPushButton("About")
+        self.about.setObjectName("textButton")
+        self.about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.feedback_prompt = QLabel("Time to review your feedback.")
         self.feedback_prompt.setObjectName("hint")
         self.feedback_prompt.setWordWrap(True)
@@ -271,6 +274,7 @@ class MainWindow(QMainWindow):
         col.addWidget(self.start)
         col.addWidget(self.watch)
         col.addWidget(self.review_ratings)
+        col.addWidget(self.about)
         col.addWidget(self.feedback_prompt)
         col.addLayout(dest_row)
         col.addWidget(self.space_label)
@@ -294,6 +298,7 @@ class MainWindow(QMainWindow):
         self.start.clicked.connect(self._continue)
         self.watch.clicked.connect(self._show_progress)
         self.review_ratings.clicked.connect(self._show_feedback_review)
+        self.about.clicked.connect(self._show_about)
         self.home_page = self._scroll(page)
         self.stack.addWidget(self.home_page)
 
@@ -391,6 +396,13 @@ class MainWindow(QMainWindow):
         import subprocess
 
         subprocess.run(["open", str(self.destination)], check=False)
+
+    def _show_about(self) -> None:
+        QMessageBox.information(
+            self,
+            "About ClipForge",
+            "ClipForge\nMain author: Jacobi Glenn\nGitHub: JacobiGlenn",
+        )
 
     def _back_home(self) -> None:
         self._preview_token += 1

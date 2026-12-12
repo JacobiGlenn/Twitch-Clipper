@@ -96,6 +96,24 @@ class Pipeline:
         self._whisper_future = None
         self._warmup_pool: ThreadPoolExecutor | None = None
 
+    def _music_mix(self, request: JobRequest, cfg: AppConfig, candidate: Candidate, edl: EDL):
+        """Background music for one clip. Off returns before any library scan."""
+        if not request.options.background_music:
+            return None, ""
+        from clipforge.audio.session import choose_mix
+
+        return choose_mix(
+            cfg,
+            enabled=True,
+            duration_s=edl.duration_s,
+            game=request.options.game,
+            category=candidate.judgement.primary_category,
+            hook=candidate.judgement.hook_title,
+            music_level=request.options.music_level,
+            source_level=request.options.source_audio_level,
+            folder=request.options.music_folder,
+        )
+
     def cancel(self) -> None:
         """Ask the current run to stop between stages."""
         self._cancel = True
@@ -917,6 +935,9 @@ class Pipeline:
                     start_s=shown.start,
                 )
                 continue
+            music, music_note = self._music_mix(request, cfg, candidate, edl)
+            if music_note:
+                log_event(logger(), "music_skipped", reason=music_note)
             render_body(
                 task["media"],
                 body,
@@ -928,6 +949,7 @@ class Pipeline:
                 encoder,
                 audio_index=request.options.audio_track - 1,
                 bleeps=bleeps,
+                music=music,
             )
             if outro_s > 0:
                 card = body.with_suffix(".png")
@@ -965,6 +987,15 @@ class Pipeline:
             metadata.files["source"] = str(task["media"])
             metadata.files["edl"] = str(work / f"edl_{candidate.clip_id}.json")
             metadata.files["layout"] = str(work / f"layout_{candidate.clip_id}.json")
+            if music is not None:
+                metadata.music_track = music.track_id
+                metadata.music_attribution = music.attribution if music.attribution_required else ""
+                metadata.files["music"] = str(music.path)
+                if music.attribution_required and music.attribution:
+                    post = paths["post"]
+                    existing = post.read_text(encoding="utf-8") if post.is_file() else ""
+                    if music.attribution not in existing:
+                        post.write_text(existing.rstrip() + "\n\n" + music.attribution + "\n", encoding="utf-8")
             paths["json"].write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8")
             self._store_clip(request, meta, shown, platform, edl, paths, thumb)
             rendered.append(metadata)
@@ -1340,7 +1371,37 @@ def _rerender_one(config: AppConfig, metadata_path: Path, metadata: ClipMetadata
     work = metadata_path.parent.parent / "_work"
     work.mkdir(parents=True, exist_ok=True)
     body = work / f"{dest.stem}_body.mp4"
-    render_body(Path(source), body, edl, probe, layout, ass_path, cfg, encoder, audio_index=0, bleeps=bleep_ranges(metadata.flags))
+    edit = metadata.edit or ClipEdit()
+    music = None
+    if edit.background_music:
+        from clipforge.audio.session import choose_mix
+
+        music, _note = choose_mix(
+            cfg,
+            enabled=True,
+            duration_s=edl.duration_s,
+            game="",
+            category=metadata.primary_category,
+            hook=metadata.hook_title,
+            music_level=edit.music_level,
+            source_level=edit.source_audio_level,
+        )
+    render_body(
+        Path(source),
+        body,
+        edl,
+        probe,
+        layout,
+        ass_path,
+        cfg,
+        encoder,
+        audio_index=0,
+        bleeps=bleep_ranges(metadata.flags),
+        music=music,
+    )
+    if music is not None:
+        metadata.music_track = music.track_id
+        metadata.music_attribution = music.attribution if music.attribution_required else ""
     if metadata.outro_length_s > 0:
         card = body.with_suffix(".png")
         last = body.with_name(body.stem + "_last.png")

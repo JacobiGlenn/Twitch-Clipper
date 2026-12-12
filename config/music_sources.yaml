@@ -1,0 +1,94 @@
+# License checks recorded on 2026-12-12. A download is refused when the live page
+# no longer contains every required phrase. This is not legal advice.
+verified_on: "2026-12-12"
+
+sources:
+  incompetech:
+    name: Kevin MacLeod / incompetech
+    license_url: https://incompetech.com/music/royalty-free/faq.html
+    license: CC BY 4.0
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    downloadable: true
+    required_phrases:
+      - "Licensed under Creative Commons: By Attribution 4.0"
+      - "for YouTube videos? Yes"
+      - "on streaming sites? Yes"
+    notes: "Free use requires the credit line on the track page. Paid licenses can remove attribution. Content ID false claims are still possible."
+
+  wikimedia_cc0:
+    name: Wikimedia Commons CC0
+    license_url: https://creativecommons.org/publicdomain/zero/1.0/deed.en
+    license: CC0 1.0
+    attribution_required: false
+    commercial_use: true
+    social_platform_use: true
+    downloadable: true
+    required_phrases:
+      - "You can copy, modify, distribute and perform the work, even for commercial purposes"
+    file_required_phrases:
+      - "CC0 1.0 Universal"
+    notes: "Only files whose Commons page shows CC0 and an own-work statement are listed. Third-party rights, trademarks, and Content ID mistakes are not cleared by CC0."
+
+  pixabay:
+    name: Pixabay Content License
+    license_url: https://pixabay.com/service/license-summary/
+    license: Pixabay Content License
+    attribution_required: false
+    commercial_use: true
+    social_platform_use: true
+    downloadable: false
+    required_phrases:
+      - "Use Content for free"
+      - "without having to attribute"
+      - "Standalone"
+    notes: "Read on 2026-12-12: commercial use inside a new creative work is allowed, attribution is not required, and standalone redistribution is not. A later scripted fetch of the same page returned HTTP 403, so clipforge music-verify reports that failure until the page can be read again. ClipForge does not download or bundle Pixabay tracks. Some tracks are registered with Content ID. Bring your own download and record it in the folder manifest."
+
+  youtube_audio_library:
+    name: YouTube Audio Library
+    license_url: https://support.google.com/youtube/answer/3376882?hl=en
+    license: YouTube Audio Library, per track
+    attribution_required: null
+    commercial_use: null
+    social_platform_use: false
+    downloadable: false
+    required_phrases:
+      - "YouTube can’t give legal guidance, including guidance on issues with music that can occur off the platform."
+    notes: "YouTube calls Audio Library music copyright-safe for YouTube videos. It does not confirm TikTok, Instagram, or Facebook use. ClipForge does not download these tracks. A Creative Commons track may be added by hand if its own license text is recorded."
+
+  streambeats:
+    name: StreamBeats
+    license_url: https://streambeats.com/licensing/
+    license: StreamBeats Synchronization and Master Use License
+    attribution_required: false
+    commercial_use: true
+    social_platform_use: null
+    downloadable: false
+    required_phrases:
+      - "Use in Twitch streams, YouTube videos, podcasts"
+      - "Redistribute the music standalone"
+      - "Remix, sample, or create derivatives"
+    notes: "Layering a track over a stream or video is allowed. Remixing is not. Facebook, Instagram, and TikTok are described as work in progress, not a finished guarantee. Standalone files must not be redistributed, so ClipForge does not download them. A user can point at a folder they downloaded themselves."
+
+  lud_schlatt:
+    name: Lud and Schlatt's Musical Emporium
+    license_url: https://www.youtube.com/watch?v=bIdLNUnYf10
+    license: CC BY 3.0
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    downloadable: false
+    required_phrases:
+      - "Creative Commons"
+      - "Attribution 3.0"
+      - "even commercially"
+    notes: "Ludwig and jschlatt funded a free music channel composed by Philip Milman. The album description on 2026-12-12 states CC BY 3.0 and commercial use with credit. The download page at pmmusic.pro/downloads lists files and does not restate the license, so ClipForge does not auto-download those files. The catalog is mostly classical and game-inspired pieces, not Valorant trap or phonk. This is a free Creative Commons license, not an OSI open-source software license."
+
+rejected:
+  freepd_mirrors:
+    reason: "FreePD.com shut down. Third-party mirrors are not treated as the license authority."
+  unreviewed_commons_imports:
+    reason: "Commons files imported from FreePD and still marked license-review-needed are not listed."
+  sampled_commons_phonk:
+    reason: "A Commons phonk sample that says it contains vocal chops from other recordings is not listed. CC0 on the uploader's contribution does not clear those samples."

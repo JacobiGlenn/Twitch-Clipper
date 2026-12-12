@@ -1,0 +1,191 @@
+# Catalog metadata only. Audio files are not bundled.
+# Downloadable rows passed the 2026-12-12 license check. BPM and feel come from
+# the incompetech catalog. Energy is a ClipForge matching score, not a license term.
+tracks:
+  - id: raving-energy
+    title: Raving Energy
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900013
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Raving%20Energy.mp3
+    filename: Raving Energy.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Raving Energy\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 122
+    energy: 0.82
+    tags: [electronic, driving, bright, grooving]
+    downloadable: true
+
+  - id: ropocolypse-2
+    title: Ropocolypse 2
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100810
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ropocalypse%202.mp3
+    filename: Ropocalypse 2.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Ropocolypse 2\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 139
+    energy: 0.92
+    tags: [electronic, aggressive, driving, intense, phonk]
+    downloadable: true
+
+  - id: shiny-tech
+    title: Shiny Tech
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100078
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Shiny%20Tech.mp3
+    filename: Shiny Tech.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Shiny Tech\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 138
+    energy: 0.88
+    tags: [electronic, driving, action, intense, synthwave]
+    downloadable: true
+
+  - id: cyborg-ninja
+    title: Cyborg Ninja
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600008
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Cyborg%20Ninja.mp3
+    filename: Cyborg Ninja.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Cyborg Ninja\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 160
+    energy: 0.9
+    tags: [electronic, action, driving, trap]
+    downloadable: true
+
+  - id: kick-shock
+    title: Kick Shock
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100523
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Kick%20Shock.mp3
+    filename: Kick Shock.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Kick Shock\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 138
+    energy: 0.9
+    tags: [electronic, aggressive, action, driving]
+    downloadable: true
+
+  - id: edm-detection-mode
+    title: EDM Detection Mode
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500026
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/EDM%20Detection%20Mode.mp3
+    filename: EDM Detection Mode.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"EDM Detection Mode\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 128
+    energy: 0.8
+    tags: [electronic, driving, trap]
+    downloadable: true
+
+  - id: miami-viceroy
+    title: Miami Viceroy
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700019
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Miami%20Viceroy.mp3
+    filename: Miami Viceroy.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Miami Viceroy\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 124
+    energy: 0.55
+    tags: [synthwave, grooving, electronic]
+    downloadable: true
+
+  - id: voltaic
+    title: Voltaic
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600056
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Voltaic.mp3
+    filename: Voltaic.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Voltaic\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 120
+    energy: 0.78
+    tags: [electronic, action, driving, grooving]
+    downloadable: true
+
+  - id: pinball-spring
+    title: Pinball Spring
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100741
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Pinball%20Spring.mp3
+    filename: Pinball Spring.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Pinball Spring\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 116
+    energy: 0.62
+    tags: [electronic, bouncy, bright, humorous, uplifting]
+    downloadable: true
+
+  - id: electrodoodle
+    title: Electrodoodle
+    artist: Kevin MacLeod
+    source_url: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200079
+    download_url: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Electrodoodle.mp3
+    filename: Electrodoodle.mp3
+    license: CC BY 4.0
+    license_source: incompetech
+    attribution: "\"Electrodoodle\" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+    attribution_required: true
+    commercial_use: true
+    social_platform_use: true
+    bpm: 120
+    energy: 0.58
+    tags: [electronic, bouncy, uplifting]
+    downloadable: true
+
+  - id: happy-hardpop
+    title: Happy Happy HardPopCoreTastic
+    artist: Mesostic
+    source_url: https://commons.wikimedia.org/wiki/File:Happy_Happy_HardPopCoreTastic.ogg
+    download_url: https://commons.wikimedia.org/wiki/Special:FilePath/Happy_Happy_HardPopCoreTastic.ogg
+    filename: Happy_Happy_HardPopCoreTastic.ogg
+    license: CC0 1.0
+    license_source: wikimedia_cc0
+    attribution: ""
+    attribution_required: false
+    commercial_use: true
+    social_platform_use: true
+    bpm: 0
+    energy: 0.7
+    tags: [electronic, synthwave, bright]
+    downloadable: true
+    notes: "BPM is not stated on the Commons page, so matching does not require a tempo for this track."

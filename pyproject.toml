@@ -40,5 +40,6 @@ clipforge = ["py.typed", "select/JUDGE_PROMPT.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]

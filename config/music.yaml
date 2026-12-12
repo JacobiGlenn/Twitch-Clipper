@@ -1,0 +1,63 @@
+# Background music. Off unless a job turns it on.
+# Volumes are linear gains. 1.0 leaves the stream audio unchanged.
+enabled: false
+music_level: 0.22
+source_audio_level: 1.0
+library_dirname: music
+extensions: [".mp3", ".wav", ".ogg", ".flac", ".m4a", ".opus"]
+
+duck:
+  threshold: 0.05
+  ratio: 8
+  attack_ms: 20
+  release_ms: 280
+  makeup: 1
+
+# Matching reads these rules. Add a game key to change the vibe later.
+matching:
+  default:
+    moods: []
+    categories: {}
+  valorant:
+    moods: [electronic, trap, phonk, synthwave]
+    categories:
+      clutch_skill:
+        energy: [0.70, 1.0]
+        bpm: [118, 165]
+        tags: [electronic, driving, aggressive, action, trap, phonk]
+      ace:
+        energy: [0.80, 1.0]
+        bpm: [124, 170]
+        tags: [electronic, aggressive, intense, phonk, trap]
+      funny:
+        energy: [0.35, 0.80]
+        bpm: [100, 140]
+        tags: [bouncy, bright, humorous, uplifting, electronic]
+      fail_rage:
+        energy: [0.65, 1.0]
+        bpm: [110, 160]
+        tags: [aggressive, dark, intense, electronic]
+      shock_surprise:
+        energy: [0.60, 1.0]
+        bpm: [110, 160]
+        tags: [intense, driving, electronic]
+      wholesome:
+        energy: [0.25, 0.60]
+        bpm: [80, 120]
+        tags: [bright, uplifting, relaxed]
+      story_hot_take:
+        energy: [0.30, 0.70]
+        bpm: [90, 130]
+        tags: [grooving, driving]
+      educational_critique:
+        energy: [0.25, 0.60]
+        bpm: [80, 120]
+        tags: [driving, grooving]
+      chat_interaction:
+        energy: [0.40, 0.80]
+        bpm: [100, 140]
+        tags: [bouncy, bright, grooving]
+      drama_controversial:
+        energy: [0.45, 0.85]
+        bpm: [90, 140]
+        tags: [dark, intense, driving]

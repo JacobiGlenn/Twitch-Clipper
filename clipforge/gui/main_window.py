@@ -35,6 +35,7 @@ from clipforge.core.settings import load_settings, save_settings
 from clipforge.gui.clip_cards import cards_from_event, cards_from_folder
 from clipforge.gui.confirm_view import ConfirmView
 from clipforge.feedback.store import FeedbackStore
+from clipforge.gui.create_source import check_create_source
 from clipforge.gui.drop_zone import DropZone
 from clipforge.gui.feedback_review import FeedbackReviewView
 from clipforge.gui.fonts import load_ui_fonts
@@ -48,7 +49,7 @@ from clipforge.gui.review_view import ReviewView
 from clipforge.gui.shell import AppShell
 from clipforge.gui.theme import style_sheet
 from clipforge.gui.tokens import load_tokens
-from clipforge.gui.widgets import BlastField
+from clipforge.gui.widgets import BlastField, StatusChip, fit_labeled_button, make_button
 
 
 class _RunThread(QThread):
@@ -180,70 +181,49 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _build_setup(self) -> None:
+        tokens = load_tokens()
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(32, 24, 32, 24)
+        outer.setContentsMargins(tokens.space.xl, tokens.space.lg, tokens.space.xl, tokens.space.lg)
         column = QWidget()
         column.setMaximumWidth(self.config.gui.input_column_max_width)
         col = QVBoxLayout(column)
-        col.setSpacing(12)
+        col.setSpacing(tokens.space.sm)
         col.setContentsMargins(0, 0, 0, 0)
-        hint = QLabel("Paste a Twitch link or drop a video. ClipForge finds the moments, adds captions, and saves vertical clips. Nothing is posted.")
+        hint = QLabel("Paste a Twitch link or drop a video. Finished clips land in ClipForge Videos. Nothing is posted.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
-        self.first_run = QLabel("Choose where clips should be saved. You only need to do this once.")
+        self.first_run = QLabel("Clips will save in ClipForge Videos inside the folder below. Change the folder only if you want another place.")
         self.first_run.setObjectName("firstRun")
         self.first_run.setWordWrap(True)
         self.first_run.hide()
+        self.create_chip = StatusChip("Ready")
+        self.create_status = QLabel("Paste a Twitch link or drop a video, then press Find clips.")
+        self.create_status.setObjectName("hint")
+        self.create_status.setWordWrap(True)
         self.banner = QLabel("")
         self.banner.setObjectName("errorBanner")
         self.banner.setWordWrap(True)
         self.banner.hide()
+        self.next_action = QLabel("")
+        self.next_action.setObjectName("hint")
+        self.next_action.setWordWrap(True)
+        self.next_action.hide()
+        self.recover = make_button("Fix the start box", "secondary")
+        self.recover.hide()
         self.drop = DropZone()
-        self.drop.setText("Drop a Twitch link or a video file here.")
-        self.link_input = QLineEdit()
-        self.link_input.setObjectName("linkInput")
-        self.link_input.setPlaceholderText("https://www.twitch.tv/videos/123456789")
-        self.link_input.setClearButtonEnabled(True)
-        self.start = QPushButton("Find clips")
-        self.start.setObjectName("primary")
-        self.start.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.link_input = self.drop.field
+        self.start = make_button("Find clips", "primary")
         self.start.setEnabled(False)
-        self.watch = QPushButton("Watch progress")
-        self.watch.setObjectName("textButton")
-        self.watch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.watch = make_button("Open Working", "secondary")
         self.watch.hide()
-        self.cancel_home = QPushButton("Cancel")
-        self.cancel_home.setObjectName("textButton")
-        self.cancel_home.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_home = make_button("Cancel", "textButton")
         self.cancel_home.hide()
-        self.review_ratings = QPushButton("Review ratings")
-        self.review_ratings.setObjectName("textButton")
-        self.review_ratings.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.about = QPushButton("About")
-        self.about.setObjectName("textButton")
-        self.about.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.feedback_prompt = QLabel("Time to review your feedback.")
-        self.feedback_prompt.setObjectName("hint")
-        self.feedback_prompt.setWordWrap(True)
-        self.feedback_prompt.hide()
-        self.path_chip = QLabel("Saves to Files")
-        self.path_chip.setObjectName("destinationChip")
-        self.path_chip.setMinimumWidth(280)
-        self.path_chip.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._path_full = "Saves to Files"
-        self.space_label = QLabel("")
-        self.space_label.setObjectName("spaceLabel")
-        dest_row = QHBoxLayout()
-        self.choose = QPushButton("Change folder")
-        self.choose.setObjectName("chooseDestination")
-        self.choose.setCursor(Qt.CursorShape.PointingHandCursor)
-        dest_row.addWidget(self.path_chip, 1)
-        dest_row.addWidget(self.choose)
         defaults = QHBoxLayout()
-        defaults.setSpacing(8)
+        defaults.setSpacing(tokens.space.sm)
         self.game = QComboBox()
         self.game.setObjectName("gameChip")
+        self.game.setAccessibleName("Game")
         for key, label in self._game_choices():
             self.game.addItem(label, key)
         default_game = self.config.gui.default_game
@@ -255,64 +235,79 @@ class MainWindow(QMainWindow):
         self.clip_count.setRange(1, 100)
         self.clip_count.setValue(self.config.gui.default_max_clips)
         self.clip_count.setPrefix("Clips  ")
-        defaults.addWidget(self.game)
-        defaults.addWidget(self.clip_count)
-        defaults.addStretch(1)
-        self.more = QPushButton("Advanced")
-        self.more.setObjectName("textButton")
-        self.more.setCheckable(True)
-        self.more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clip_count.setAccessibleName("Clip count")
         self.options = OptionsPanel(self.config)
         self.options.hide()
         self.captions_toggle = self.options.captions
         self.captions_toggle.setObjectName("captionsToggle")
+        self.captions_state = QLabel("On")
+        self.captions_state.setObjectName("hint")
+        self.captions_state.setAccessibleName("Subtitles state")
+        defaults.addWidget(self.clip_count)
         defaults.addWidget(self.captions_toggle)
+        defaults.addWidget(self.captions_state)
+        defaults.addStretch(1)
+        defaults.addWidget(self.game)
+        self.path_chip = QLabel("Finished clips land in ClipForge Videos")
+        self.path_chip.setObjectName("destinationChip")
+        self.path_chip.setMinimumWidth(tokens.space.xxl * 5)
+        self.path_chip.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._path_full = "Finished clips land in ClipForge Videos"
+        self.space_label = QLabel("")
+        self.space_label.setObjectName("spaceLabel")
+        dest_row = QHBoxLayout()
+        self.choose = make_button("Change folder", "textButton")
+        self.choose.setObjectName("chooseDestination")
+        dest_row.addWidget(self.path_chip, 1)
+        dest_row.addWidget(self.choose)
+        self.more = make_button("Advanced", "textButton")
+        self.more.setCheckable(True)
         self.options.max_clips.setValue(self.config.gui.default_max_clips)
-        self.unlimited = QPushButton("As many as it finds")
-        self.unlimited.setObjectName("textButton")
+        self.unlimited = make_button("As many as it finds", "textButton")
         self.unlimited.setCheckable(True)
-        self.unlimited.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.test_one = QPushButton("Make one test clip")
-        self.test_one.setObjectName("secondary")
-        self.test_one.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_one = make_button("Make one test clip", "secondary")
         self.test_one.setEnabled(False)
+        self.review_ratings = make_button("Review ratings", "textButton")
+        self.about = make_button("About", "textButton")
+        self.feedback_prompt = QLabel("Time to review your feedback.")
+        self.feedback_prompt.setObjectName("hint")
+        self.feedback_prompt.setWordWrap(True)
+        self.feedback_prompt.hide()
         results_head = QHBoxLayout()
-        results_title = QLabel("Clips")
-        results_title.setObjectName("stageTitle")
-        self.select_all = QPushButton("Select all")
-        self.select_all.setObjectName("textButton")
-        self.select_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.export_button = QPushButton("Export selected")
-        self.export_button.setObjectName("secondary")
-        self.export_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.results_title = QLabel("Clips")
+        self.results_title.setObjectName("stageTitle")
+        self.select_all = make_button("Select all", "textButton")
+        self.export_button = make_button("Export selected", "secondary")
         self.export_button.setEnabled(False)
-        self.folder_button = QPushButton("Open folder")
-        self.folder_button.setObjectName("secondary")
-        self.folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        results_head.addWidget(results_title)
+        self.folder_button = make_button("Open folder", "secondary")
+        results_head.addWidget(self.results_title)
         results_head.addStretch(1)
         results_head.addWidget(self.select_all)
         results_head.addWidget(self.export_button)
         results_head.addWidget(self.folder_button)
         self.results = ResultsGrid(self.config)
+        self.results.set_empty_text("Clips from this video will show up here after a run finds them.")
         col.addWidget(hint)
         col.addWidget(self.first_run)
+        col.addWidget(self.create_chip, alignment=Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(self.create_status)
         col.addWidget(self.banner)
+        col.addWidget(self.next_action)
+        col.addWidget(self.recover, alignment=Qt.AlignmentFlag.AlignLeft)
         col.addWidget(self.drop)
-        col.addWidget(self.link_input)
         col.addWidget(self.start)
         col.addWidget(self.watch)
         col.addWidget(self.cancel_home)
-        col.addWidget(self.review_ratings)
-        col.addWidget(self.about)
-        col.addWidget(self.feedback_prompt)
+        col.addLayout(defaults)
         col.addLayout(dest_row)
         col.addWidget(self.space_label)
-        col.addLayout(defaults)
-        col.addWidget(self.more)
+        col.addWidget(self.more, alignment=Qt.AlignmentFlag.AlignLeft)
         col.addWidget(self.options)
         col.addWidget(self.unlimited, alignment=Qt.AlignmentFlag.AlignLeft)
         col.addWidget(self.test_one)
+        col.addWidget(self.feedback_prompt)
+        col.addWidget(self.review_ratings, alignment=Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(self.about, alignment=Qt.AlignmentFlag.AlignLeft)
         col.addLayout(results_head)
         col.addWidget(self.results)
         row = QHBoxLayout()
@@ -322,7 +317,7 @@ class MainWindow(QMainWindow):
         outer.addLayout(row)
         self.choose.clicked.connect(self._pick_destination)
         self.link_input.returnPressed.connect(self._find_clips)
-        self.link_input.textChanged.connect(lambda _text: self._refresh_start())
+        self.link_input.textChanged.connect(lambda _text: self._on_source_edited())
         self.drop.urls_dropped.connect(self._take_urls)
         self.drop.files_dropped.connect(self._take_files)
         self.more.toggled.connect(self._toggle_advanced)
@@ -335,6 +330,8 @@ class MainWindow(QMainWindow):
         self.test_one.clicked.connect(lambda: self._begin(test=True))
         self.clip_count.valueChanged.connect(self.options.max_clips.setValue)
         self.options.max_clips.valueChanged.connect(self._sync_count_from_options)
+        self.captions_toggle.toggled.connect(self._refresh_captions_state)
+        self.recover.clicked.connect(self._recover_start)
         self.results.opened.connect(self._open_clip)
         self.results.selection_changed.connect(self._refresh_export)
         self.select_all.clicked.connect(lambda: self.results.select_all(True))
@@ -344,6 +341,10 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.home_page)
         self.unlimited.hide()
         self.test_one.hide()
+        self._refresh_captions_state(self.captions_toggle.isChecked())
+        self._refresh_results_actions()
+        self._set_create_state("empty")
+        self._apply_tab_order()
 
     def _build_confirm(self) -> None:
         self.confirm = ConfirmView()
@@ -412,7 +413,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "library"):
             self.library.set_destination(path)
         free = shutil.disk_usage(path).free
-        self._path_full = "Saves to Files" if path == default_files_dir() else f"Saves to {path}"
+        folder = "ClipForge Videos" if path == default_files_dir() else f"ClipForge Videos in {path}"
+        self._path_full = f"Finished clips land in {folder}"
         self.path_chip.setToolTip(str(path))
         self._fit_path()
         self.space_label.setText(f"{free // 1_000_000_000} GB free")
@@ -447,40 +449,115 @@ class MainWindow(QMainWindow):
     def _refresh_start(self) -> None:
         ready = self.destination is not None and bool(self.link_input.text().strip() or self.file_paths)
         running = self._thread is not None and self._thread.isRunning()
-        self.start.setEnabled(ready and not running)
-        self.test_one.setEnabled(ready and not running)
+        busy = getattr(self, "_create_busy", False)
+        self.start.setEnabled(ready and not running and not busy)
+        self.test_one.setEnabled(ready and not running and not busy)
 
     def _refresh_export(self) -> None:
-        self.export_button.setEnabled(bool(self.results.selected()))
+        has_clips = self.results.count() > 0
+        self._refresh_results_actions()
+        self.export_button.setEnabled(has_clips and bool(self.results.selected()))
+
+    def _refresh_results_actions(self) -> None:
+        has_clips = self.results.count() > 0
+        self.select_all.setVisible(has_clips)
+        self.export_button.setVisible(has_clips)
+        self.folder_button.setVisible(has_clips)
+
+    def _refresh_captions_state(self, checked: bool) -> None:
+        self.captions_state.setText("On" if checked else "Off")
+        self.captions_toggle.setAccessibleDescription("Subtitles on" if checked else "Subtitles off")
+
+    def _apply_tab_order(self) -> None:
+        order = [
+            self.link_input,
+            self.start,
+            self.clip_count,
+            self.captions_toggle,
+            self.game,
+            self.more,
+            self.choose,
+            self.unlimited,
+            self.test_one,
+            self.review_ratings,
+            self.about,
+        ]
+        for first, second in zip(order, order[1:]):
+            self.setTabOrder(first, second)
+
+    def _on_source_edited(self) -> None:
+        if self.file_paths and self.link_input.text().strip() != self.file_paths[0]:
+            self.file_paths = []
+        self._refresh_start()
+        if self.banner.isHidden() and not getattr(self, "_create_busy", False):
+            self._set_create_state("ready" if self.start.isEnabled() or self.link_input.text().strip() else "empty")
 
     def _take_urls(self, urls: list[str]) -> None:
         if urls:
             self.link_input.setText(urls[0])
             self.file_paths = []
             self._clear_error()
+            self._set_create_state("ready")
 
     def _take_files(self, files: list[str]) -> None:
         self.file_paths = files
         if files:
             self.link_input.setText(files[0])
         self._refresh_start()
+        checked = check_create_source(
+            self.link_input.text(),
+            self.file_paths,
+            self.config,
+            destination_ready=self.destination is not None,
+        )
+        if not checked.ok:
+            self._show_error(checked.reason, checked.next_action)
+            self._set_create_state("invalid")
+            return
         self._clear_error()
+        self._set_create_state("ready")
 
     def _source(self) -> tuple[str, bool] | None:
-        text = self.link_input.text().strip()
-        if self.destination is None:
-            self._show_error("Choose a folder for the clips first.")
+        checked = check_create_source(
+            self.link_input.text(),
+            self.file_paths,
+            self.config,
+            destination_ready=self.destination is not None,
+        )
+        if not checked.ok:
+            self._show_error(checked.reason, checked.next_action)
+            self._set_create_state("invalid" if self.link_input.text().strip() or self.file_paths else "empty")
             return None
-        if not (text or self.file_paths):
-            self._show_error("Paste a Twitch link or drop a video file.")
-            return None
-        from clipforge.ingest.urlparse import looks_like_twitch_url, normalize_twitch_url
+        return str(checked.source), checked.is_url
 
-        if text.startswith("http://") or text.startswith("https://") or looks_like_twitch_url(text):
-            return normalize_twitch_url(text), True
-        if text:
-            return text, False
-        return self.file_paths[0], False
+    def _set_create_state(self, state: str, detail: str = "") -> None:
+        """Show the Create end or in-progress line for empty, ready, checking, starting, or invalid."""
+        self._create_state = state
+        if state == "empty":
+            self.create_chip.set_tone("idle", "Ready")
+            self.create_status.setText("Paste a Twitch link or drop a video, then press Find clips.")
+        elif state == "ready":
+            self.create_chip.set_tone("idle", "Ready")
+            self.create_status.setText("Find clips checks the source, then Working shows the run.")
+        elif state == "validating":
+            self.create_chip.set_tone("running", "Checking")
+            self.create_status.setText(detail or "Checking the link or video.")
+        elif state == "starting":
+            self.create_chip.set_tone("running", "Starting")
+            self.create_status.setText(detail or "Starting. Working shows the run.")
+        elif state == "invalid":
+            self.create_chip.set_tone("failed", "Needs a fix")
+            self.create_status.setText(detail or "The start box needs a Twitch VOD link or a video file.")
+        elif state == "running":
+            self.create_chip.set_tone("running", "Working")
+            self.create_status.setText("A run is in progress. Open Working to watch it, or cancel.")
+        else:
+            self.create_chip.set_tone("idle", "Ready")
+            self.create_status.setText(detail)
+
+    def _recover_start(self) -> None:
+        self.link_input.setFocus()
+        self.link_input.selectAll()
 
     def _open_destination(self) -> None:
         if self.destination is None:
@@ -634,10 +711,18 @@ class MainWindow(QMainWindow):
         self._begin(test=False)
 
     def _begin(self, test: bool = False) -> None:
+        self._create_busy = True
+        self._refresh_start()
+        self._set_create_state("validating")
+        QApplication.processEvents()
         found = self._source()
         if found is None:
+            self._create_busy = False
+            self._refresh_start()
             return
         source, is_url = found
+        self._set_create_state("starting")
+        QApplication.processEvents()
         game = self.game_value()
         login = self.options.streamer.text().strip() or None
         if not is_url and not login:
@@ -673,6 +758,8 @@ class MainWindow(QMainWindow):
         self._clock.start()
         self.watch.show()
         self.cancel_home.show()
+        self._set_create_state("running")
+        self._create_busy = False
         self.shell.tabs.select("working")
         self.stack.setCurrentWidget(self.job_page)
         self.start.setEnabled(False)
@@ -693,6 +780,7 @@ class MainWindow(QMainWindow):
             self.job_view.add_event(event)
             for card in cards_from_event(event, self.config):
                 self.results.upsert(card)
+            self._refresh_export()
 
     def _length_override(self, value: float, default: float, game: str) -> float | None:
         """Leave the game profile in charge until the length box is actually changed."""
@@ -725,11 +813,14 @@ class MainWindow(QMainWindow):
         if message == "Cancelled.":
             self.job_view.mark_cancelled()
             self.results.set_empty_text("The run was cancelled. Paste a link when you want to try again.")
+            self._show_error("The run was cancelled.", "Paste a Twitch link or drop a video, then press Find clips.")
+            self._set_create_state("invalid", "The run was cancelled.")
             self.shell.tabs.select("working")
             self.stack.setCurrentWidget(self.job_page)
             return
         self.job_view.mark_failed(message)
-        self._show_error(message)
+        self._show_error(message, "Open Working for the failed end, or go back to Create and try another source.")
+        self._set_create_state("invalid", message)
         self.shell.tabs.select("working")
         self.stack.setCurrentWidget(self.job_page)
 
@@ -779,6 +870,8 @@ class MainWindow(QMainWindow):
         self.cancel_home.hide()
         self.cancel_home.setEnabled(True)
         self._refresh_start()
+        self._clear_error()
+        self._set_create_state("ready" if self.link_input.text().strip() else "empty")
         if self.destination is not None:
             run = self._latest_run_dir()
             self.review.load_folder(run or self.destination)
@@ -786,6 +879,7 @@ class MainWindow(QMainWindow):
             if self.results.count() == 0:
                 for card in cards_from_folder(self.destination, self.config):
                     self.results.upsert(card)
+        self._refresh_export()
         if self.results.count() == 0:
             self.results.set_empty_text("No clips cleared the score this time. Try Advanced and raise how many clips, or pick another video.")
         if self.overview.clips():
@@ -831,14 +925,24 @@ class MainWindow(QMainWindow):
 
         subprocess.run(["open", str(folder)], check=False)
 
-    def _show_error(self, message: str) -> None:
+    def _show_error(self, message: str, next_action: str = "Paste a Twitch link or drop a video, then press Find clips.") -> None:
         self.banner.setObjectName("errorBanner")
         self.banner.setText(message)
+        self.banner.style().unpolish(self.banner)
+        self.banner.style().polish(self.banner)
         self.banner.show()
+        self.next_action.setText(next_action)
+        self.next_action.show()
+        self.recover.setText("Fix the start box")
+        fit_labeled_button(self.recover)
+        self.recover.show()
 
     def _clear_error(self) -> None:
         self.banner.clear()
         self.banner.hide()
+        self.next_action.clear()
+        self.next_action.hide()
+        self.recover.hide()
 
 
 def _clip_id_of(metadata_path: Path) -> int | None:
